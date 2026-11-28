@@ -31,6 +31,11 @@ Rules live in [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-r
 | `100572` | 15 | Correlation: Fileless `memfd_create` (`100555`) → outbound connection (`100530`) same PID | T1620, T1071 |
 | `100573` | 14 | Correlation: Privilege escalation (`100557`) → persistence write (`100551`) within 180s | T1068, T1547 |
 | `100580` | 13 | Event-triggered Linux YARA detection (`fibratus-yara-scan`) | T1055, T1027 |
+| `100585` | 8 | Unmanaged/unverified Linux binary executed from `/tmp/`, `/dev/shm/`, `/var/tmp/`, or `/home/` (`package_verified == false`) | T1204.002 |
+| `100590` | 12 | Sensor tamper: `/var/log/fibratus/events.json` or Windows `events.json` deleted/modified | T1070.002, T1562.001 |
+| `100591` | 12 | Sensor tamper: command-line attempt to stop/disable/kill `fibratus`, `clamav-daemon`, or `wazuh-agent` | T1562.001, T1489 |
+| `100592` | 12 | Sensor tamper: `systemd` reports `fibratus-rs`, `clamav-daemon`, `clamd@scan`, or `wazuh-agent` stopped/failed | T1562.001 |
+| `100593` | 12 | Sensor tamper: Windows Service Control Manager (Event ID 7036) reports `Fibratus`/`WazuhSvc`/`WinDefend` stopped | T1562.001 |
 
 ## Testing Rules Locally
 

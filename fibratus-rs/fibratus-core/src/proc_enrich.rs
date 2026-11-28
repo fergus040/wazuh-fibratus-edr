@@ -11,6 +11,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Enriched process attributes gathered from `/proc/<pid>`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,13 +26,17 @@ pub struct ProcSnapshot {
     pub parent_name: Option<String>,
     pub parent_exe: Option<String>,
     pub sha256: Option<String>,
+    pub package_verified: Option<bool>,
+    pub package_name: Option<String>,
 }
 
-/// Bounded cache of binary SHA-256 digests keyed by `(st_dev, st_ino, st_mtime)`
-/// so repeated executions of common binaries (e.g. `bash`, `ps`) are hashed only once.
+/// Bounded cache of binary SHA-256 digests and OS package provenance keyed by
+/// `(st_dev, st_ino, st_mtime)` so repeated executions of common binaries
+/// (e.g. `bash`, `ps`) are hashed and package-checked only once.
 pub struct HashCache {
     max_entries: usize,
     entries: HashMap<(u64, u64, i64), String>,
+    provenance: HashMap<(u64, u64, i64), Option<String>>,
 }
 
 impl HashCache {
@@ -39,6 +44,7 @@ impl HashCache {
         Self {
             max_entries,
             entries: HashMap::new(),
+            provenance: HashMap::new(),
         }
     }
 
@@ -71,9 +77,95 @@ impl HashCache {
         self.entries.insert(key, digest.clone());
         Some(digest)
     }
+
+    /// Checks or returns the cached OS package provenance (`(verified, package_name)`)
+    /// for `exe_path` using `dpkg-query -S` (Debian/Ubuntu) or `rpm -qf` (RHEL/Fedora).
+    pub fn check_provenance(&mut self, exe_path: &Path) -> (bool, Option<String>) {
+        self.check_provenance_with(exe_path, query_os_package)
+    }
+
+    /// Testable variant of [`Self::check_provenance`] accepting a custom package resolver.
+    pub fn check_provenance_with<F>(
+        &mut self,
+        exe_path: &Path,
+        resolver: F,
+    ) -> (bool, Option<String>)
+    where
+        F: FnOnce(&Path) -> Option<String>,
+    {
+        let Ok(meta) = fs::metadata(exe_path) else {
+            return (false, None);
+        };
+        if !meta.is_file() {
+            return (false, None);
+        }
+        let key = (meta.dev(), meta.ino(), meta.mtime());
+        if let Some(cached) = self.provenance.get(&key) {
+            return (cached.is_some(), cached.clone());
+        }
+
+        let pkg = resolver(exe_path);
+        if self.provenance.len() >= self.max_entries {
+            self.provenance.clear();
+        }
+        self.provenance.insert(key, pkg.clone());
+        (pkg.is_some(), pkg)
+    }
 }
 
-/// Reads process metadata and optionally computes `sha256` using `cache` (Sysmon ID 1 parity).
+/// Queries `dpkg-query -S` or `rpm -qf` to determine if `exe_path` belongs to a
+/// verified OS package. Returns `Some(package_name)` if owned, or `None` if unmanaged.
+pub fn query_os_package(exe_path: &Path) -> Option<String> {
+    let path_str = exe_path.to_str()?;
+
+    // Debian / Ubuntu / Pop!_OS: `dpkg-query -S <path>`
+    // On /usr-merged systems, `/bin/foo` may be recorded as `/usr/bin/foo` or vice versa.
+    let mut candidates = vec![path_str.to_string()];
+    if let Some(stripped) = path_str.strip_prefix("/usr") {
+        if stripped.starts_with('/') {
+            candidates.push(stripped.to_string());
+        }
+    } else if path_str.starts_with("/bin/")
+        || path_str.starts_with("/sbin/")
+        || path_str.starts_with("/lib/")
+    {
+        candidates.push(format!("/usr{path_str}"));
+    }
+
+    for candidate in &candidates {
+        if let Ok(out) = Command::new("dpkg-query").args(["-S", candidate]).output() {
+            if out.status.success() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                if let Some(first_line) = stdout.lines().next() {
+                    if let Some((pkg_part, _)) = first_line.split_once(':') {
+                        let pkg = pkg_part.trim();
+                        if !pkg.is_empty() {
+                            return Some(pkg.to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // RHEL / Fedora / Rocky / Alma: `rpm -qf --qf %{NAME} <path>`
+    if let Ok(out) = Command::new("rpm")
+        .args(["-qf", "--qf", "%{NAME}", path_str])
+        .output()
+    {
+        if out.status.success() {
+            let pkg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !pkg.is_empty() {
+                return Some(pkg);
+            }
+        }
+    }
+
+    None
+}
+
+/// Reads process metadata and optionally computes `sha256` and OS package provenance
+/// using `cache` (Sysmon ID 1 parity).
 pub fn read_proc_snapshot_with_hash(
     proc_root: &Path,
     pid: u32,
@@ -81,7 +173,11 @@ pub fn read_proc_snapshot_with_hash(
 ) -> ProcSnapshot {
     let mut snap = read_proc_snapshot(proc_root, pid);
     if let (Some(c), Some(exe)) = (cache, snap.exe.as_deref()) {
-        snap.sha256 = c.hash_file(Path::new(exe));
+        let exe_path = Path::new(exe);
+        snap.sha256 = c.hash_file(exe_path);
+        let (verified, pkg) = c.check_provenance(exe_path);
+        snap.package_verified = Some(verified);
+        snap.package_name = pkg;
     }
     snap
 }

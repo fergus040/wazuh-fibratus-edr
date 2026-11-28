@@ -63,6 +63,12 @@ pub struct ProcessContext {
     /// Lowercase hex SHA-256 of `exe` (Sysmon Event ID 1 `Hashes` parity).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Whether `exe` belongs to a verified OS package (`dpkg-query -S` / `rpm -qf`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_verified: Option<bool>,
+    /// Owning OS package name when `package_verified` is `Some(true)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_name: Option<String>,
 }
 
 /// Top-level NDJSON envelope written to `/var/log/fibratus/events.json`.

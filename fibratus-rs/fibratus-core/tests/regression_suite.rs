@@ -100,6 +100,7 @@ fn regression_schema_parity_with_windows_json_envelope() {
         parent_name: Some("bash".to_string()),
         parent_exe: Some("/usr/bin/bash".to_string()),
         sha256: Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()),
+        ..Default::default()
     };
 
     let host = HostInfo {
@@ -317,5 +318,67 @@ fn regression_race_free_ebpf_exec_and_hardened_probes() {
     let mut bpf_load = RawKernelEvent::zeroed(RawEventKind::BpfSyscall);
     bpf_load.arg0 = 5; // BPF_PROG_LOAD
     assert!(is_high_signal_event(&bpf_load));
+}
+
+#[test]
+fn regression_binary_provenance_and_tamper_filtering() {
+    use fibratus_core::proc_enrich::{query_os_package, HashCache, ProcSnapshot};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = temp_test_dir("provenance");
+    let fake_bin = dir.join("dropper");
+    fs::write(&fake_bin, b"#!/bin/sh\necho hi\n").unwrap();
+
+    // Unmanaged temp binary has no OS package owner
+    assert_eq!(query_os_package(&fake_bin), None);
+
+    // Cache provenance keyed by (dev, ino, mtime): resolver called only once per inode
+    let mut cache = HashCache::new(16);
+    let calls = AtomicUsize::new(0);
+    let (v1, p1) = cache.check_provenance_with(&fake_bin, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        Some("custom-pkg".to_string())
+    });
+    let (v2, p2) = cache.check_provenance_with(&fake_bin, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        None
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(v1 && v2);
+    assert_eq!(p1.as_deref(), Some("custom-pkg"));
+    assert_eq!(p2.as_deref(), Some("custom-pkg"));
+
+    // Unmanaged binary propagation into normalized event
+    let mut raw_exec = RawKernelEvent::zeroed(RawEventKind::ProcessExec);
+    raw_exec.pid = 4242;
+    raw_exec.comm[..7].copy_from_slice(b"dropper");
+    let snap = ProcSnapshot {
+        pid: 4242,
+        ppid: 1000,
+        uid: 1000,
+        name: "dropper".to_string(),
+        exe: Some("/tmp/dropper".to_string()),
+        package_verified: Some(false),
+        package_name: None,
+        ..Default::default()
+    };
+    let host = HostInfo {
+        hostname: "lab".to_string(),
+        os: "linux".to_string(),
+        arch: "x86_64".to_string(),
+    };
+    let ts = Utc.with_ymd_and_hms(2026, 11, 28, 12, 0, 0).unwrap();
+    let ev = normalize_event(&raw_exec, &snap, &host, 99, ts);
+    assert_eq!(ev.process.package_verified, Some(false));
+    assert_eq!(ev.process.package_name, None);
+
+    // Sensor tamper protection: write/truncation open on /var/log/fibratus/events.json is high-signal
+    let mut raw_open = RawKernelEvent::zeroed(RawEventKind::FileOpen);
+    let log_path = b"/var/log/fibratus/events.json";
+    raw_open.path[..log_path.len()].copy_from_slice(log_path);
+    raw_open.arg0 = 0x201; // O_WRONLY | O_TRUNC
+    assert!(is_high_signal_event(&raw_open));
+
+    let _ = fs::remove_dir_all(&dir);
 }
 

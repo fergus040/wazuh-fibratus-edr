@@ -300,4 +300,62 @@
     <group>fibratus_native,yara,malware,</group>
   </rule>
 
+  <!-- Linux binary provenance: unmanaged/unverified executable in user or temp path -->
+  <rule id="100585" level="8">
+    <if_sid>100501</if_sid>
+    <field name="process.package_verified">^false$</field>
+    <field name="process.exe" type="pcre2">^(/tmp/|/dev/shm/|/var/tmp/|/home/)</field>
+    <description>Fibratus: Unmanaged binary executed from $(process.exe) without OS package provenance ($(process.cmdline))</description>
+    <mitre>
+      <id>T1204.002</id>
+    </mitre>
+    <group>execution,unverified_binary,</group>
+  </rule>
+
+  <!-- Sensor Tamper Detection (Level 12+): log truncation/deletion, service stop/kill -->
+  <rule id="100590" level="12">
+    <if_sid>100500</if_sid>
+    <field name="event.name" type="pcre2">^(DeleteFile|CreateFile|OpenFile|RenameFile)$</field>
+    <field name="params.path" type="pcre2">(?i)(/var/log/fibratus/events\.json|C:\\ProgramData\\Fibratus\\Logs\\events\.json)</field>
+    <description>Fibratus Tamper Alert: Telemetry log $(params.path) modified/deleted by $(process.name) (PID $(event.pid))</description>
+    <mitre>
+      <id>T1070.002</id>
+      <id>T1562.001</id>
+    </mitre>
+    <group>defense_evasion,tamper,</group>
+  </rule>
+
+  <rule id="100591" level="12">
+    <if_sid>100501</if_sid>
+    <field name="process.cmdline" type="pcre2">(?i)(systemctl\s+(stop|disable|mask)\s+.*|service\s+\S+\s+stop|sc(\.exe)?\s+(stop|delete|config.*disabled)\s+.*|stop-service\s+.*|kill(all)?\s+.*)(fibratus|clamav-daemon|clamd|wazuh-agent)</field>
+    <description>Fibratus Tamper Alert: Attempt to stop/disable security sensor via $(process.cmdline)</description>
+    <mitre>
+      <id>T1562.001</id>
+      <id>T1489</id>
+    </mitre>
+    <group>defense_evasion,tamper,</group>
+  </rule>
+
+  <rule id="100592" level="12">
+    <if_sid>40700</if_sid>
+    <match type="pcre2">(?i)(Stopped|Deactivated successfully|Failed|entered failed state).*(fibratus-rs|clamav-daemon|clamd@scan|wazuh-agent)</match>
+    <description>Fibratus Tamper Alert: Linux security service stopped or failed ($(program_name))</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+    <group>defense_evasion,tamper,service_stop,</group>
+  </rule>
+
+  <rule id="100593" level="12">
+    <decoded_as>json</decoded_as>
+    <field name="win.system.eventID">^7036$</field>
+    <field name="win.eventdata.param1" type="pcre2">(?i)^(Fibratus|Wazuh|WazuhSvc|WinDefend)$</field>
+    <field name="win.eventdata.param2" type="pcre2">(?i)^stopped$</field>
+    <description>Fibratus Tamper Alert: Windows security service $(win.eventdata.param1) entered stopped state</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+    <group>defense_evasion,tamper,service_stop,</group>
+  </rule>
+
 </group>

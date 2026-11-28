@@ -66,6 +66,7 @@ pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {
                 || path.starts_with("/etc/sudoers")
                 || path.starts_with("/root/.ssh")
                 || path.starts_with("/var/ossec/etc")
+                || path.starts_with("/var/log/fibratus")
             {
                 return true;
             }
@@ -231,6 +232,8 @@ pub fn normalize_event(
             parent_name: snap.parent_name.clone(),
             parent_exe: snap.parent_exe.clone(),
             sha256: snap.sha256.clone(),
+            package_verified: snap.package_verified,
+            package_name: snap.package_name.clone(),
         },
         params,
     }

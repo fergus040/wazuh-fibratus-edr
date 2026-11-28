@@ -16,7 +16,7 @@
 .PARAMETER WazuhVersion
     Upstream Wazuh MSI version (default: 4.9.2-1).
 .PARAMETER FibratusVersion
-    Fibratus release version (default: 2.3.0).
+    Fibratus release version (default: 3.1.1).
 #>
 [CmdletBinding()]
 param(
@@ -39,7 +39,7 @@ param(
     [string]$WazuhVersion = "4.9.2-1",
 
     [Parameter(Mandatory = $false)]
-    [string]$FibratusVersion = "2.3.0"
+    [string]$FibratusVersion = "3.1.1"
 )
 
 $ErrorActionPreference = "Stop"
