@@ -36,6 +36,7 @@ chmod 0755 "${STAGE_DIR}/install-combined-linux.sh" "${STAGE_DIR}/uninstall-comb
 
 cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.py" "${STAGE_DIR}/tray/"
 cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.desktop" "${STAGE_DIR}/tray/"
+cp "${REPO_ROOT}/deploy/linux/tray/49-fibratus-edr-tray.rules" "${STAGE_DIR}/tray/"
 cp "${REPO_ROOT}/deploy/linux/tray/icons/"*.svg "${STAGE_DIR}/tray/icons/"
 chmod 0755 "${STAGE_DIR}/tray/edr-tray.py"
 
@@ -87,6 +88,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
            "${DEB_ROOT}/usr/local/share/fibratus-tray/icons" \
            "${DEB_ROOT}/etc/systemd/system" \
            "${DEB_ROOT}/etc/xdg/autostart" \
+           "${DEB_ROOT}/etc/polkit-1/rules.d" \
            "${DEB_ROOT}/etc/fibratus-wazuh"
   chmod 0755 "${DEB_ROOT}/DEBIAN"
 
@@ -96,6 +98,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.py" "${DEB_ROOT}/usr/local/bin/edr-tray"
   cp "${REPO_ROOT}/deploy/linux/tray/icons/"*.svg "${DEB_ROOT}/usr/local/share/fibratus-tray/icons/"
   cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.desktop" "${DEB_ROOT}/etc/xdg/autostart/edr-tray.desktop"
+  cp "${REPO_ROOT}/deploy/linux/tray/49-fibratus-edr-tray.rules" "${DEB_ROOT}/etc/polkit-1/rules.d/49-fibratus-edr-tray.rules"
   cp "${REPO_ROOT}/deploy/linux/ossec-fibratus-localfile.conf" "${DEB_ROOT}/etc/fibratus-wazuh/"
   cp "${REPO_ROOT}/deploy/linux/ossec-clamav-localfile.conf" "${DEB_ROOT}/etc/fibratus-wazuh/"
   chmod 0755 "${DEB_ROOT}/usr/local/bin/fibratus-rs" "${DEB_ROOT}/usr/local/bin/edr-tray"

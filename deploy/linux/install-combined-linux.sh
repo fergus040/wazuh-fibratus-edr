@@ -148,12 +148,15 @@ mkdir -p /var/log/fibratus
 touch /var/log/fibratus/events.json
 install -m 0644 "${SCRIPT_DIR}/fibratus-rs.service" /etc/systemd/system/fibratus-rs.service
 
-echo "[3b/5] Installing unified EDR system tray indicator & autostart..."
+echo "[3b/5] Installing unified EDR system tray indicator, polkit rule, & autostart..."
 install -m 0755 "${SCRIPT_DIR}/tray/edr-tray.py" /usr/local/bin/edr-tray
 install -d -m 0755 /usr/local/share/fibratus-tray/icons
 install -m 0644 "${SCRIPT_DIR}/tray/icons/"*.svg /usr/local/share/fibratus-tray/icons/
 install -d -m 0755 /etc/xdg/autostart
 install -m 0644 "${SCRIPT_DIR}/tray/edr-tray.desktop" /etc/xdg/autostart/edr-tray.desktop
+if [ -d /etc/polkit-1/rules.d ]; then
+  install -m 0644 "${SCRIPT_DIR}/tray/49-fibratus-edr-tray.rules" /etc/polkit-1/rules.d/49-fibratus-edr-tray.rules
+fi
 
 if command -v restorecon >/dev/null 2>&1; then
   restorecon -Rv /var/log/fibratus /var/log/clamav /usr/local/bin/fibratus-rs /usr/local/lib/fibratus 2>/dev/null || true

@@ -66,6 +66,21 @@ class TestEdrTrayStatus(unittest.TestCase):
         self.assertEqual(services[1][0], "fibratus-rs")
         self.assertIn(services[2][0], ("clamav-daemon", "clamd@scan"))
 
+    def test_build_systemctl_command(self):
+        cmd_no_pk = edr_tray.build_systemctl_command(
+            "start", ["wazuh-agent", "fibratus-rs"], use_pkexec=False
+        )
+        self.assertEqual(cmd_no_pk, ["systemctl", "start", "wazuh-agent", "fibratus-rs"])
+
+        cmd_stop = edr_tray.build_systemctl_command("stop", ["fibratus-rs"], use_pkexec=False)
+        self.assertEqual(cmd_stop, ["systemctl", "stop", "fibratus-rs"])
+
+        with self.assertRaises(ValueError):
+            edr_tray.build_systemctl_command("enable", ["fibratus-rs"], use_pkexec=False)
+
+        with self.assertRaises(ValueError):
+            edr_tray.build_systemctl_command("start", [], use_pkexec=False)
+
 
 if __name__ == "__main__":
     unittest.main()

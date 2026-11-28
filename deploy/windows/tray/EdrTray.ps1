@@ -2,8 +2,8 @@
 .SYNOPSIS
     Unified Wazuh + Fibratus + Windows Defender System Tray Status Indicator.
 .DESCRIPTION
-    Monitors WazuhSvc, Fibratus, and WinDefend services using built-in .NET
-    System.Windows.Forms.NotifyIcon (no external dependencies required).
+    Monitors and controls WazuhSvc, Fibratus, and WinDefend services using built-in
+    .NET System.Windows.Forms.NotifyIcon.
     - Green check:      All 3 services Running
     - Yellow caution:   1 or 2 services Running
     - Red exclamation:  0 services Running (while enabled)
@@ -85,13 +85,57 @@ $AgentStatusItem.Enabled = $false
 $Menu.Items.Add($AgentStatusItem) | Out-Null
 $Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 
+function Invoke-ServiceControl {
+    param([string]$Action, [string[]]$Names)
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $cmds = ($Names | ForEach-Object {
+        switch ($Action) {
+            "start"   { "Start-Service -Name '$_' -ErrorAction SilentlyContinue" }
+            "stop"    { "Stop-Service -Name '$_' -Force -ErrorAction SilentlyContinue" }
+            "restart" { "Restart-Service -Name '$_' -Force -ErrorAction SilentlyContinue" }
+        }
+    }) -join "; "
+
+    try {
+        if ($isAdmin) {
+            Invoke-Expression $cmds
+        } else {
+            Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$cmds`""
+        }
+    } catch {
+        $NotifyIcon.ShowBalloonTip(3000, "Wazuh + Fibratus EDR", "Action '$Action' failed or was cancelled.", [System.Windows.Forms.ToolTipIcon]::Warning)
+    }
+    Update-TrayStatus
+}
+
 $ServiceMenuItems = @{}
+$ServiceControls = @{}
 foreach ($svc in $Services) {
     $mi = New-Object System.Windows.Forms.ToolStripMenuItem "$($svc.Label): checking..."
-    $mi.Enabled = $false
+    $startSub = New-Object System.Windows.Forms.ToolStripMenuItem "Start $($svc.Label)"
+    $stopSub = New-Object System.Windows.Forms.ToolStripMenuItem "Stop $($svc.Label)"
+    $restartSub = New-Object System.Windows.Forms.ToolStripMenuItem "Restart $($svc.Label)"
+
+    $svcName = $svc.Name
+    $startSub.Add_Click({ Invoke-ServiceControl -Action "start" -Names @($using:svcName) }.GetNewClosure())
+    $stopSub.Add_Click({ Invoke-ServiceControl -Action "stop" -Names @($using:svcName) }.GetNewClosure())
+    $restartSub.Add_Click({ Invoke-ServiceControl -Action "restart" -Names @($using:svcName) }.GetNewClosure())
+
+    $mi.DropDownItems.Add($startSub) | Out-Null
+    $mi.DropDownItems.Add($stopSub) | Out-Null
+    $mi.DropDownItems.Add($restartSub) | Out-Null
     $Menu.Items.Add($mi) | Out-Null
     $ServiceMenuItems[$svc.Name] = $mi
+    $ServiceControls[$svc.Name] = @($startSub, $stopSub)
 }
+
+$Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+$StartAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Start All Services"
+$StopAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Stop All Services"
+$StartAllItem.Add_Click({ Invoke-ServiceControl -Action "start" -Names ($Services | ForEach-Object { $_.Name }) })
+$StopAllItem.Add_Click({ Invoke-ServiceControl -Action "stop" -Names ($Services | ForEach-Object { $_.Name }) })
+$Menu.Items.Add($StartAllItem) | Out-Null
+$Menu.Items.Add($StopAllItem) | Out-Null
 
 $Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
 $RefreshItem = New-Object System.Windows.Forms.ToolStripMenuItem "Refresh Status"
@@ -106,20 +150,26 @@ function Update-TrayStatus {
 
     foreach ($svc in $Services) {
         $s = Get-Service -Name $svc.Name -ErrorAction SilentlyContinue
+        $startSub, $stopSub = $ServiceControls[$svc.Name]
         if ($null -eq $s) {
             $ServiceMenuItems[$svc.Name].Text = "o $($svc.Label): not installed"
+            $startSub.Enabled = $false
+            $stopSub.Enabled = $false
             $disabledCount++
             continue
         }
         $startType = $s.StartType.ToString()
         if ($startType -eq "Disabled") { $disabledCount++ }
-        if ($s.Status -eq "Running") {
+        $isRunning = ($s.Status -eq "Running")
+        if ($isRunning) {
             $running++
             $glyph = [char]0x25CF
         } else {
             $glyph = [char]0x25CB
         }
         $ServiceMenuItems[$svc.Name].Text = "$glyph $($svc.Label): $($s.Status) ($startType)"
+        $startSub.Enabled = -not $isRunning
+        $stopSub.Enabled = $isRunning
     }
 
     if ($disabledCount -eq $Services.Count) {

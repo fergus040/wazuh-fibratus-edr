@@ -1,0 +1,15 @@
+// Allow local active admin users (sudo/wheel) to start, stop, and restart
+// the Wazuh + Fibratus + ClamAV services from the edr-tray indicator.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.local && subject.active &&
+        (subject.isInGroup("sudo") || subject.isInGroup("wheel"))) {
+        var unit = action.lookup("unit");
+        if (unit == "wazuh-agent.service" ||
+            unit == "fibratus-rs.service" ||
+            unit == "clamav-daemon.service" ||
+            unit == "clamd@scan.service") {
+            return polkit.Result.YES;
+        }
+    }
+});
