@@ -1,0 +1,11 @@
+#!/usr/bin/with-contenv bash
+set -euo pipefail
+
+# Built-in Wazuh JSON_Decoder handles Fibratus NDJSON automatically;
+# remove any stale custom decoder override and install Fibratus rules.
+rm -f /var/ossec/etc/decoders/0500-fibratus_decoders.xml
+
+if [ -d /opt/fibratus/rules ]; then
+  cp -f /opt/fibratus/rules/*.xml /var/ossec/etc/rules/ 2>/dev/null || true
+  chown wazuh:wazuh /var/ossec/etc/rules/0500-fibratus_rules.xml 2>/dev/null || true
+fi

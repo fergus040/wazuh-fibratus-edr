@@ -1,0 +1,135 @@
+<!--
+  Fibratus EDR Detection Rules for Wazuh (IDs 100500 - 100599)
+  Cross-platform ruleset covering Linux (fibratus-rs) and Windows (Fibratus).
+-->
+<group name="fibratus,edr,">
+
+  <!-- Base grouping rule: matches any event from Fibratus -->
+  <rule id="100500" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^fibratus$</field>
+    <description>Fibratus EDR telemetry event</description>
+  </rule>
+
+  <!-- Process creation baseline -->
+  <rule id="100501" level="3">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^process$</field>
+    <field name="event.name">^CreateProcess$</field>
+    <description>Fibratus: Process created ($(process.name)) by $(process.parent_name) on $(host.os)</description>
+    <group>process_creation,</group>
+  </rule>
+
+  <!-- Suspicious LOLBin / download-and-execute utilities -->
+  <rule id="100510" level="10">
+    <if_sid>100501</if_sid>
+    <field name="process.name" type="pcre2">(?i)^(curl|wget|certutil|bitsadmin|mshta|regsvr32)(\.exe)?$</field>
+    <description>Fibratus: Potential ingress tool transfer / LOLBin execution ($(process.name)): $(process.cmdline)</description>
+    <mitre>
+      <id>T1105</id>
+    </mitre>
+    <group>attack,lolbin,</group>
+  </rule>
+
+  <!-- Web server / Office application spawning a command shell -->
+  <rule id="100511" level="12">
+    <if_sid>100501</if_sid>
+    <field name="process.parent_name" type="pcre2">(?i)^(nginx|apache2|httpd|tomcat|winword|excel|powerpnt)(\.exe)?$</field>
+    <field name="process.name" type="pcre2">(?i)^(sh|bash|dash|zsh|cmd|powershell|pwsh)(\.exe)?$</field>
+    <description>Fibratus: Shell ($(process.name)) spawned by high-risk parent ($(process.parent_name))</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>attack,webshell,initial_access,</group>
+  </rule>
+
+  <!-- Sensitive Linux credential / privilege file access -->
+  <rule id="100520" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^file$</field>
+    <field name="params.path" type="pcre2">^(/etc/shadow|/etc/sudoers|/root/\.ssh/authorized_keys)</field>
+    <description>Fibratus: Access to sensitive Linux credential/privilege file ($(params.path)) by $(process.name)</description>
+    <mitre>
+      <id>T1003</id>
+      <id>T1098</id>
+    </mitre>
+    <group>credential_access,</group>
+  </rule>
+
+  <!-- Log or audit trail deletion -->
+  <rule id="100521" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^file$</field>
+    <field name="event.name">^DeleteFile$</field>
+    <field name="params.path" type="pcre2">(?i)(/var/log/|/var/ossec/logs/|Security\.evtx)</field>
+    <description>Fibratus: Potential indicator removal - deletion of log file ($(params.path)) by $(process.name)</description>
+    <mitre>
+      <id>T1070</id>
+    </mitre>
+    <group>defense_evasion,</group>
+  </rule>
+
+  <!-- Outbound network connection from scripting/reverse-shell tools -->
+  <rule id="100530" level="8">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^network$</field>
+    <field name="event.name">^Connect$</field>
+    <field name="process.name" type="pcre2">(?i)^(nc|ncat|socat|python3?|perl|ruby|powershell|pwsh)(\.exe)?$</field>
+    <description>Fibratus: Outbound network connection initiated by $(process.name) to $(params.path)</description>
+    <mitre>
+      <id>T1071</id>
+    </mitre>
+    <group>network_activity,</group>
+  </rule>
+
+  <!-- Root execution of reconnaissance / shell binaries -->
+  <rule id="100540" level="7">
+    <if_sid>100501</if_sid>
+    <field name="event.uid">^0$</field>
+    <field name="process.name" type="pcre2">^(whoami|id|uname|iptables|ufw)$</field>
+    <description>Fibratus: Privileged (uid=0) discovery/firewall command ($(process.name))</description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+    <group>discovery,privilege_escalation,</group>
+  </rule>
+
+  <!-- Kernel module / driver load (Sysmon ID 6 parity) -->
+  <rule id="100550" level="12">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^image$</field>
+    <field name="event.name">^LoadModule$</field>
+    <description>Fibratus: Kernel module / driver loaded by $(process.name) ($(process.cmdline))</description>
+    <mitre>
+      <id>T1547.006</id>
+      <id>T1014</id>
+    </mitre>
+    <group>persistence,rootkit,driver_load,</group>
+  </rule>
+
+  <!-- Linux persistence paths (systemd, cron, ld.so.preload, pam.d - Sysmon Registry parity) -->
+  <rule id="100551" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^file$</field>
+    <field name="params.path" type="pcre2">^(/etc/systemd/system|/etc/cron|/etc/ld\.so\.preload|/etc/pam\.d)</field>
+    <description>Fibratus: Linux persistence configuration accessed ($(params.path)) by $(process.name)</description>
+    <mitre>
+      <id>T1547</id>
+      <id>T1053</id>
+    </mitre>
+    <group>persistence,</group>
+  </rule>
+
+  <!-- Ptrace process injection / debugging (Sysmon ID 8/10 parity) -->
+  <rule id="100552" level="12">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^process$</field>
+    <field name="event.name">^Ptrace$</field>
+    <description>Fibratus: Process injection/debugging via ptrace by $(process.name) targeting PID $(params.target_pid)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+    <group>defense_evasion,privilege_escalation,process_injection,</group>
+  </rule>
+
+</group>

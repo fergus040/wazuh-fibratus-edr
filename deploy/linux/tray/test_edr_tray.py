@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Unit tests for edr-tray status evaluation and drawer formatting."""
+
+import importlib.util
+from pathlib import Path
+import unittest
+
+TRAY_PATH = Path(__file__).resolve().parent / "edr-tray.py"
+SPEC = importlib.util.spec_from_file_location("edr_tray", TRAY_PATH)
+edr_tray = importlib.util.module_from_spec(SPEC)
+assert SPEC and SPEC.loader
+SPEC.loader.exec_module(edr_tray)
+ServiceState = edr_tray.ServiceState
+
+
+class TestEdrTrayStatus(unittest.TestCase):
+    def test_all_three_running_returns_green_ok(self):
+        states = [
+            ServiceState("wazuh-agent", "Wazuh Agent", "active", "enabled"),
+            ServiceState("fibratus-rs", "Fibratus EDR", "active", "enabled"),
+            ServiceState("clamav-daemon", "ClamAV Scanner", "active", "enabled"),
+        ]
+        self.assertEqual(edr_tray.evaluate_overall(states), ("ok", "Enabled"))
+
+    def test_partial_running_returns_yellow_warn(self):
+        states = [
+            ServiceState("wazuh-agent", "Wazuh Agent", "active", "enabled"),
+            ServiceState("fibratus-rs", "Fibratus EDR", "active", "enabled"),
+            ServiceState("clamav-daemon", "ClamAV Scanner", "inactive", "enabled"),
+        ]
+        self.assertEqual(edr_tray.evaluate_overall(states), ("warn", "Enabled"))
+
+        states_one = [
+            ServiceState("wazuh-agent", "Wazuh Agent", "active", "enabled"),
+            ServiceState("fibratus-rs", "Fibratus EDR", "failed", "enabled"),
+            ServiceState("clamav-daemon", "ClamAV Scanner", "inactive", "enabled"),
+        ]
+        self.assertEqual(edr_tray.evaluate_overall(states_one), ("warn", "Enabled"))
+
+    def test_all_down_while_enabled_returns_red_error(self):
+        states = [
+            ServiceState("wazuh-agent", "Wazuh Agent", "inactive", "enabled"),
+            ServiceState("fibratus-rs", "Fibratus EDR", "failed", "enabled"),
+            ServiceState("clamav-daemon", "ClamAV Scanner", "inactive", "enabled"),
+        ]
+        self.assertEqual(edr_tray.evaluate_overall(states), ("error", "Enabled"))
+
+    def test_all_disabled_returns_disabled_icon_and_status(self):
+        states = [
+            ServiceState("wazuh-agent", "Wazuh Agent", "inactive", "disabled"),
+            ServiceState("fibratus-rs", "Fibratus EDR", "inactive", "disabled"),
+            ServiceState("clamav-daemon", "ClamAV Scanner", "inactive", "disabled"),
+        ]
+        self.assertEqual(edr_tray.evaluate_overall(states), ("disabled", "Disabled"))
+
+    def test_service_line_formatting(self):
+        st = ServiceState("fibratus-rs", "Fibratus EDR", "active", "enabled")
+        self.assertEqual(
+            edr_tray.format_service_line(st), "● Fibratus EDR: active (enabled)"
+        )
+
+    def test_get_services_returns_three_units(self):
+        services = edr_tray.get_services()
+        self.assertEqual(len(services), 3)
+        self.assertEqual(services[0][0], "wazuh-agent")
+        self.assertEqual(services[1][0], "fibratus-rs")
+        self.assertIn(services[2][0], ("clamav-daemon", "clamd@scan"))
+
+
+if __name__ == "__main__":
+    unittest.main()

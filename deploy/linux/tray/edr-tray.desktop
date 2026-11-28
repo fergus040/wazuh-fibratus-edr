@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Wazuh + Fibratus EDR Status
+Comment=System tray status indicator for Wazuh Agent, Fibratus EDR, and ClamAV
+Exec=/usr/local/bin/edr-tray
+Icon=/usr/local/share/fibratus-tray/icons/edr-status-ok.svg
+Terminal=false
+Categories=System;Security;
+X-GNOME-Autostart-enabled=true

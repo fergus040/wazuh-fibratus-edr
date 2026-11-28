@@ -1,0 +1,7 @@
+<!--
+  Fibratus EDR Decoder Notes for Wazuh
+  Wazuh's built-in `json` decoder (JSON_Decoder) automatically parses all
+  fields from Fibratus NDJSON events when <log_format>json</log_format> is used.
+  Do NOT add a <parent>json</parent> child decoder without JSON_Decoder, as
+  doing so suppresses built-in JSON field extraction.
+-->

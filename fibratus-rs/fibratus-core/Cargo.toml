@@ -1,0 +1,27 @@
+[package]
+name = "fibratus-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Userspace EDR daemon for Fibratus-RS: /proc enrichment, event normalization, rotating NDJSON sink, and aya eBPF loader."
+
+[features]
+default = []
+ebpf = ["dep:aya", "dep:tokio"]
+
+[dependencies]
+fibratus-common = { path = "../fibratus-common" }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+sha2.workspace = true
+aya = { version = "0.13", optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+
+[[bin]]
+name = "fibratus-rs"
+path = "src/main.rs"

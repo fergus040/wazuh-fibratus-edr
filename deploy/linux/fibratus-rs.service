@@ -1,0 +1,22 @@
+[Unit]
+Description=Fibratus-RS Linux Kernel Telemetry & EDR Agent
+Documentation=https://github.com/rabbitstack/fibratus
+After=network-online.target
+Before=wazuh-agent.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/fibratus-rs --high-signal --ebpf-obj /usr/local/lib/fibratus/fibratus-ebpf --output /var/log/fibratus/events.json --rotate-mb 50
+Restart=on-failure
+RestartSec=5s
+LimitMEMLOCK=infinity
+# eBPF requires CAP_BPF + CAP_PERFMON + CAP_SYS_RESOURCE;
+# CAP_DAC_READ_SEARCH + CAP_SYS_PTRACE allow /proc/<pid>/exe & cwd enrichment across all UIDs.
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_RESOURCE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_RESOURCE CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/log/fibratus
+
+[Install]
+WantedBy=multi-user.target

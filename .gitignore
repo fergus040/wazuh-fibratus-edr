@@ -1,0 +1,15 @@
+# Rust build artifacts
+/fibratus-rs/target/
+**/*.rs.bk
+
+# Distribution bundles (generated via ./scripts/package-release.sh)
+/dist/
+
+# Local Docker lab environment overrides
+/deploy/docker/.env
+
+# Python / OS / Editor
+__pycache__/
+*.pyc
+.DS_Store
+*.swp

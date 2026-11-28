@@ -1,0 +1,14 @@
+[package]
+name = "fibratus-ebpf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kernel-space eBPF tracepoint probes for Fibratus-RS written in pure Rust (aya-ebpf)."
+
+[dependencies]
+aya-ebpf = "0.1"
+fibratus-common = { path = "../fibratus-common", default-features = false }
+
+[[bin]]
+name = "fibratus-ebpf"
+path = "src/main.rs"

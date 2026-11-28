@@ -1,0 +1,26 @@
+# Fibratus Windows configuration for Wazuh side-by-side integration.
+# Emits structured JSON events to C:\ProgramData\Fibratus\Logs\events.json
+# so the upstream Wazuh Windows Agent can ingest them via <localfile>.
+
+kstream:
+  enable-handle-kparams: true
+  enable-net-kparams: true
+  enable-file-kparams: true
+  enable-registry-kparams: true
+  enable-image-kparams: true
+  enable-thread-kparams: false
+
+output:
+  format: json
+  json:
+    path: C:\ProgramData\Fibratus\Logs\events.json
+    max-size: 50
+    max-backups: 5
+    compress: false
+
+filters:
+  rules:
+    excluded-procs:
+      - wazuh-agent.exe
+      - ossec-agent.exe
+      - fibratus.exe

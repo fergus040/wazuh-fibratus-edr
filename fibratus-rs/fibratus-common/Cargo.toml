@@ -1,0 +1,15 @@
+[package]
+name = "fibratus-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared kernel-to-userspace structs and unified Wazuh-compatible JSON event schema for Fibratus-RS."
+
+[features]
+default = ["std"]
+std = ["serde", "serde_json", "chrono"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }

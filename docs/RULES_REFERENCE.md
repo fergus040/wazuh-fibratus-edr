@@ -1,0 +1,25 @@
+# Wazuh Rules Reference for Fibratus EDR
+
+Rules live in [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-rules/rules/0500-fibratus_rules.xml) and decoders in [0500-fibratus_decoders.xml](file:///home/jon/Documents/Wazuh/wazuh-rules/decoders/0500-fibratus_decoders.xml).
+
+| Rule ID | Level | Trigger Condition | MITRE ATT&CK |
+| :--- | :--- | :--- | :--- |
+| `100500` | 0 | Base grouping rule (`integration == "fibratus"`) | — |
+| `100501` | 3 | Process creation (`CreateProcess`) baseline | — |
+| `100510` | 10 | Download/LOLBin execution (`curl`, `wget`, `certutil`, `bitsadmin`, `mshta`, `regsvr32`) | T1105 |
+| `100511` | 12 | Web server or Office app spawning a command shell | T1059 |
+| `100520` | 10 | Access to `/etc/shadow`, `/etc/sudoers`, `/root/.ssh/authorized_keys` | T1003, T1098 |
+| `100521` | 10 | Deletion of `/var/log/`, `/var/ossec/logs/`, or `Security.evtx` | T1070 |
+| `100530` | 8 | Outbound network connection from `nc`, `ncat`, `socat`, `python`, `powershell`, etc. | T1071 |
+| `100540` | 7 | Root (`uid=0`) execution of `whoami`, `id`, `uname`, `iptables`, `ufw` | T1082 |
+| `100550` | 12 | Kernel module / driver load (`LoadModule` via `finit_module`/`init_module`) | T1547.006, T1014 |
+| `100551` | 10 | Linux persistence path access (`/etc/systemd/system`, `/etc/cron*`, `/etc/ld.so.preload`, `/etc/pam.d`) | T1547, T1053 |
+| `100552` | 12 | `Ptrace` process injection / debugging | T1055 |
+
+## Testing Rules Locally
+
+With the Docker lab running, feed sample events into `wazuh-logtest`:
+
+```bash
+./scripts/lab.sh logtest < wazuh-rules/tests/sample_events.ndjson
+```

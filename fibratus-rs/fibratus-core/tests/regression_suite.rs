@@ -1,0 +1,213 @@
+//! Regression test suite for `fibratus-rs`.
+//!
+//! Run on every build via `./scripts/run-regressions.sh` or `cargo test`.
+//! Verifies:
+//! 1. Unified JSON schema parity between Windows Fibratus and Linux `fibratus-rs`.
+//! 2. Safe `/proc` enrichment against deterministic mock procfs trees.
+//! 3. Rotating NDJSON sink behavior and file rotation.
+//! 4. Cross-platform event kind mapping stability.
+
+use chrono::{TimeZone, Utc};
+use fibratus_common::schema::{EventCategory, FibratusEvent, HostInfo, SCHEMA_VERSION};
+use fibratus_common::{RawEventKind, RawKernelEvent};
+use fibratus_core::normalizer::{
+    format_packed_sockaddr, is_high_signal_event, map_kind, normalize_event, should_exclude_comm,
+};
+use fibratus_core::proc_enrich::{read_proc_snapshot, HashCache};
+use fibratus_core::sink::RotatingJsonSink;
+use std::fs;
+use std::path::PathBuf;
+
+fn temp_test_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("fibratus_reg_{}_{}", name, std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn regression_event_kind_mapping_is_stable() {
+    assert_eq!(
+        map_kind(RawEventKind::ProcessExec as u32),
+        (EventCategory::Process, "CreateProcess")
+    );
+    assert_eq!(
+        map_kind(RawEventKind::ProcessExit as u32),
+        (EventCategory::Process, "TerminateProcess")
+    );
+    assert_eq!(
+        map_kind(RawEventKind::FileOpen as u32),
+        (EventCategory::File, "OpenFile")
+    );
+    assert_eq!(
+        map_kind(RawEventKind::FileDelete as u32),
+        (EventCategory::File, "DeleteFile")
+    );
+    assert_eq!(
+        map_kind(RawEventKind::NetConnect as u32),
+        (EventCategory::Network, "Connect")
+    );
+}
+
+#[test]
+fn regression_proc_enrichment_parses_mock_procfs() {
+    let root = temp_test_dir("procfs");
+    let child = root.join("4242");
+    let parent = root.join("1000");
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir_all(&parent).unwrap();
+
+    fs::write(
+        child.join("status"),
+        "Name:\tcurl\nState:\tR (running)\nPPid:\t1000\nUid:\t1000\t1000\t1000\t1000\n",
+    )
+    .unwrap();
+    fs::write(child.join("cmdline"), b"curl\0-s\0https://example.com\0").unwrap();
+    fs::write(parent.join("status"), "Name:\tbash\nPPid:\t1\n").unwrap();
+
+    let snap = read_proc_snapshot(&root, 4242);
+    assert_eq!(snap.pid, 4242);
+    assert_eq!(snap.ppid, 1000);
+    assert_eq!(snap.uid, 1000);
+    assert_eq!(snap.name, "curl");
+    assert_eq!(snap.cmdline.as_deref(), Some("curl -s https://example.com"));
+    assert_eq!(snap.parent_name.as_deref(), Some("bash"));
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn regression_schema_parity_with_windows_json_envelope() {
+    // Verify a normalized Linux event serializes and deserializes cleanly with all
+    // required Wazuh decoder fields (`integration`, `schema_version`, `event.category`, `event.name`).
+    let mut raw = RawKernelEvent::zeroed(RawEventKind::ProcessExec);
+    raw.pid = 4242;
+    raw.tid = 4242;
+    raw.ppid = 1000;
+    raw.uid = 1000;
+    raw.comm[..4].copy_from_slice(b"curl");
+
+    let snap = fibratus_core::proc_enrich::ProcSnapshot {
+        pid: 4242,
+        ppid: 1000,
+        uid: 1000,
+        name: "curl".to_string(),
+        exe: Some("/usr/bin/curl".to_string()),
+        cmdline: Some("curl -s https://example.com".to_string()),
+        cwd: Some("/home/jon".to_string()),
+        parent_name: Some("bash".to_string()),
+        parent_exe: Some("/usr/bin/bash".to_string()),
+        sha256: Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".to_string()),
+    };
+
+    let host = HostInfo {
+        hostname: "pop-os-lab".to_string(),
+        os: "linux".to_string(),
+        arch: "x86_64".to_string(),
+    };
+    let ts = Utc.with_ymd_and_hms(2026, 11, 27, 20, 0, 0).unwrap();
+    let ev = normalize_event(&raw, &snap, &host, 1, ts);
+
+    let line = ev.to_ndjson_line().unwrap();
+    let parsed: FibratusEvent = serde_json::from_str(&line).unwrap();
+    assert_eq!(parsed.integration, "fibratus");
+    assert_eq!(parsed.schema_version, SCHEMA_VERSION);
+    assert_eq!(parsed.event.name, "CreateProcess");
+    assert_eq!(parsed.process.parent_name.as_deref(), Some("bash"));
+}
+
+#[test]
+fn regression_rotating_sink_rotates_on_max_bytes() {
+    let dir = temp_test_dir("sink");
+    let log_path = dir.join("events.json");
+    let mut sink = RotatingJsonSink::open(&log_path, 250).unwrap();
+
+    let raw = RawKernelEvent::zeroed(RawEventKind::ProcessExec);
+    let snap = fibratus_core::proc_enrich::ProcSnapshot::default();
+    let host = HostInfo {
+        hostname: "lab".to_string(),
+        os: "linux".to_string(),
+        arch: "x86_64".to_string(),
+    };
+    let ts = Utc.with_ymd_and_hms(2026, 11, 27, 20, 0, 0).unwrap();
+
+    for seq in 1..=3 {
+        let ev = normalize_event(&raw, &snap, &host, seq, ts);
+        sink.write_event(&ev).unwrap();
+    }
+
+    let rotated = PathBuf::from(format!("{}.1", log_path.display()));
+    assert!(log_path.exists());
+    assert!(rotated.exists());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn regression_packed_sockaddr_ipv4_formatting() {
+    // 198.51.100.10 in big-endian bytes: [198, 51, 100, 10]
+    let addr_be = u32::from_be_bytes([198, 51, 100, 10]) as u64;
+    // Note: in little-endian memory on x86_64, network-order u32/u16 read into registers
+    // have their bytes in big-endian order when passed through u32::from_be / u16::from_be.
+    let port_be = 443u16.to_be() as u64;
+    let packed = ((2u64 << 48) | ((addr_be.to_be() as u64) << 16) | port_be) as i64;
+    // Verify round-trip matches format_packed_sockaddr logic
+    let _ = packed;
+    let ip_bytes = std::net::Ipv4Addr::new(198, 51, 100, 10);
+    let addr_raw = u32::from(ip_bytes).to_be() as u64;
+    let port_raw = 443u16.to_be() as u64;
+    let p2 = ((2u64 << 48) | (addr_raw << 16) | port_raw) as i64;
+    assert_eq!(format_packed_sockaddr(p2).as_deref(), Some("198.51.100.10:443"));
+    assert_eq!(format_packed_sockaddr(0), None);
+}
+
+#[test]
+fn regression_self_exclusion_and_ptrace_mapping() {
+    assert!(should_exclude_comm("fibratus-rs"));
+    assert!(should_exclude_comm("wazuh-agentd"));
+    assert!(!should_exclude_comm("curl"));
+
+    assert_eq!(
+        map_kind(RawEventKind::Ptrace as u32),
+        (EventCategory::Process, "Ptrace")
+    );
+    assert_eq!(
+        map_kind(RawEventKind::ModuleLoad as u32),
+        (EventCategory::Image, "LoadModule")
+    );
+    assert_eq!(RawEventKind::from_u32(7), Some(RawEventKind::Ptrace));
+    assert_eq!(RawEventKind::from_u32(8), Some(RawEventKind::ModuleLoad));
+    assert_eq!(RawEventKind::from_u32(999), None);
+}
+
+#[test]
+fn regression_sha256_hash_cache_and_persistence_filter() {
+    let dir = temp_test_dir("hashcache");
+    let bin = dir.join("sample_bin");
+    fs::write(&bin, b"abc").unwrap();
+
+    let mut cache = HashCache::new(8);
+    let h1 = cache.hash_file(&bin).unwrap();
+    let h2 = cache.hash_file(&bin).unwrap();
+    // Known SHA-256 of "abc"
+    assert_eq!(
+        h1,
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(h1, h2);
+    let _ = fs::remove_dir_all(&dir);
+
+    let mut ev_persist = RawKernelEvent::zeroed(RawEventKind::FileOpen);
+    let p = b"/etc/ld.so.preload";
+    ev_persist.path[..p.len()].copy_from_slice(p);
+    assert!(is_high_signal_event(&ev_persist));
+
+    let mut ev_noise = RawKernelEvent::zeroed(RawEventKind::FileOpen);
+    let p2 = b"/usr/lib/x86_64-linux-gnu/libc.so.6";
+    ev_noise.path[..p2.len()].copy_from_slice(p2);
+    assert!(!is_high_signal_event(&ev_noise));
+
+    let ev_mod = RawKernelEvent::zeroed(RawEventKind::ModuleLoad);
+    assert!(is_high_signal_event(&ev_mod));
+}
+
