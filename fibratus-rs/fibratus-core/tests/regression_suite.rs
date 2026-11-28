@@ -278,3 +278,44 @@ fn regression_ipv6_imageload_dnsquery_and_yaml_config() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn regression_race_free_ebpf_exec_and_hardened_probes() {
+    // Race-free execve: /proc already gone (empty ProcSnapshot), eBPF path + cmdline preserved
+    let mut raw_exec = RawKernelEvent::zeroed(RawEventKind::ProcessExec);
+    raw_exec.pid = 99999;
+    raw_exec.comm[..4].copy_from_slice(b"curl");
+    raw_exec.path[..13].copy_from_slice(b"/usr/bin/curl");
+    raw_exec.cmdline[..24].copy_from_slice(b"curl https://example.com");
+
+    let empty_snap = fibratus_core::proc_enrich::ProcSnapshot::default();
+    let host = HostInfo {
+        hostname: "lab".to_string(),
+        os: "linux".to_string(),
+        arch: "x86_64".to_string(),
+    };
+    let ts = Utc.with_ymd_and_hms(2026, 11, 28, 12, 0, 0).unwrap();
+    let ev = normalize_event(&raw_exec, &empty_snap, &host, 1, ts);
+    assert_eq!(ev.process.exe.as_deref(), Some("/usr/bin/curl"));
+    assert_eq!(ev.process.cmdline.as_deref(), Some("curl https://example.com"));
+
+    // Plaintext DNS hostname from uprobe/getaddrinfo
+    let mut raw_dns = RawKernelEvent::zeroed(RawEventKind::DnsQuery);
+    raw_dns.path[..11].copy_from_slice(b"example.com");
+    assert!(is_high_signal_event(&raw_dns));
+    let ev_dns = normalize_event(&raw_dns, &empty_snap, &host, 2, ts);
+    assert_eq!(ev_dns.params.get("query_name").and_then(|v| v.as_str()), Some("example.com"));
+
+    // Hardened attack probes
+    assert!(is_high_signal_event(&RawKernelEvent::zeroed(RawEventKind::MemfdCreate)));
+    assert!(is_high_signal_event(&RawKernelEvent::zeroed(RawEventKind::ProcessVmWrite)));
+
+    let mut priv_esc = RawKernelEvent::zeroed(RawEventKind::PrivilegeChange);
+    priv_esc.uid = 1000;
+    priv_esc.arg0 = 0;
+    assert!(is_high_signal_event(&priv_esc));
+
+    let mut bpf_load = RawKernelEvent::zeroed(RawEventKind::BpfSyscall);
+    bpf_load.arg0 = 5; // BPF_PROG_LOAD
+    assert!(is_high_signal_event(&bpf_load));
+}
+

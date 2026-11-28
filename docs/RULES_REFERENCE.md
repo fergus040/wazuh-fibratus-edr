@@ -17,6 +17,10 @@ Rules live in [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-r
 | `100552` | 12 | `Ptrace` process injection / debugging | T1055 |
 | `100553` | 10 | Executable image loaded from `/tmp/`, `/dev/shm/`, or `/var/tmp/` (`LoadImage`) | T1055.001 |
 | `100554` | 3 | DNS query (`DnsQuery`) telemetry | — |
+| `100555` | 12 | Fileless `memfd_create` payload creation (`MemfdCreate`) | T1620 |
+| `100556` | 12 | Cross-process memory write (`process_vm_writev`) | T1055 |
+| `100557` | 12 | Privilege escalation (`setuid`/`setgid` to `0` from non-root) | T1068, T1548 |
+| `100558` | 10 | eBPF program load (`bpf()` `BPF_PROG_LOAD`) | T1014 |
 | `100560` | 3 | Native Windows Fibratus alert base rule (`edr.engine == fibratus-win-alert`) | — |
 | `100561` | 6 | Native Windows Fibratus low/medium severity alert | — |
 | `100562` | 10 | Native Windows Fibratus high severity alert | — |

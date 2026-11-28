@@ -9,7 +9,7 @@ use crate::normalizer::{
 use crate::proc_enrich::{read_proc_snapshot_with_hash, HashCache};
 use crate::sink::RotatingJsonSink;
 use aya::maps::RingBuf;
-use aya::programs::TracePoint;
+use aya::programs::{TracePoint, UProbe};
 use aya::Ebpf;
 use chrono::Utc;
 use fibratus_common::schema::HostInfo;
@@ -22,7 +22,8 @@ use tracing::{debug, info, warn};
 
 /// Tracepoint attachment table: `(ebpf_fn_name, tracepoint_category, tracepoint_name)`.
 const TRACEPOINTS: &[(&str, &str, &str)] = &[
-    ("sched_process_exec", "sched", "sched_process_exec"),
+    ("sys_enter_execve", "syscalls", "sys_enter_execve"),
+    ("sys_enter_execveat", "syscalls", "sys_enter_execveat"),
     ("sched_process_exit", "sched", "sched_process_exit"),
     ("sched_process_fork", "sched", "sched_process_fork"),
     ("sys_enter_openat", "syscalls", "sys_enter_openat"),
@@ -32,6 +33,19 @@ const TRACEPOINTS: &[(&str, &str, &str)] = &[
     ("sys_enter_finit_module", "syscalls", "sys_enter_finit_module"),
     ("sys_enter_init_module", "syscalls", "sys_enter_init_module"),
     ("sys_enter_mmap", "syscalls", "sys_enter_mmap"),
+    ("sys_enter_memfd_create", "syscalls", "sys_enter_memfd_create"),
+    ("sys_enter_process_vm_writev", "syscalls", "sys_enter_process_vm_writev"),
+    ("sys_enter_setuid", "syscalls", "sys_enter_setuid"),
+    ("sys_enter_setgid", "syscalls", "sys_enter_setgid"),
+    ("sys_enter_bpf", "syscalls", "sys_enter_bpf"),
+];
+
+const LIBC_CANDIDATES: &[&str] = &[
+    "/lib/x86_64-linux-gnu/libc.so.6",
+    "/usr/lib/x86_64-linux-gnu/libc.so.6",
+    "/lib64/libc.so.6",
+    "/usr/lib/libc.so.6",
+    "/lib/aarch64-linux-gnu/libc.so.6",
 ];
 
 /// Loads `ebpf_obj_path`, attaches tracepoints, and streams events into `sink` until Ctrl+C.
@@ -54,6 +68,20 @@ pub async fn run_ebpf_loop(
             continue;
         }
         info!(program = prog_name, category, name, "Attached tracepoint");
+    }
+
+    // Attach uprobe/getaddrinfo on libc.so.6 for plaintext DNS/DoH/DoT hostname capture
+    if let Some(libc_path) = LIBC_CANDIDATES.iter().find(|p| Path::new(p).exists()) {
+        if let Some(prog) = bpf.program_mut("uprobe_getaddrinfo") {
+            let uprobe: Result<&mut UProbe, _> = prog.try_into();
+            if let Ok(u) = uprobe {
+                if let Err(err) = u.load().and_then(|_| u.attach(Some("getaddrinfo"), 0, libc_path, None)) {
+                    warn!(libc = libc_path, ?err, "Skipping getaddrinfo uprobe");
+                } else {
+                    info!(libc = libc_path, "Attached uprobe/getaddrinfo");
+                }
+            }
+        }
     }
 
     let ring_buf = RingBuf::try_from(

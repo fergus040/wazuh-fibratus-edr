@@ -154,6 +154,51 @@
     <group>network_activity,dns,</group>
   </rule>
 
+  <!-- Fileless memory payload (memfd_create) -->
+  <rule id="100555" level="12">
+    <if_sid>100500</if_sid>
+    <field name="event.name">^MemfdCreate$</field>
+    <description>Fibratus: Fileless memfd_create ($(params.path)) by $(process.name)</description>
+    <mitre>
+      <id>T1620</id>
+    </mitre>
+    <group>defense_evasion,fileless,</group>
+  </rule>
+
+  <!-- Cross-process memory injection (process_vm_writev) -->
+  <rule id="100556" level="12">
+    <if_sid>100500</if_sid>
+    <field name="event.name">^ProcessVmWrite$</field>
+    <description>Fibratus: Cross-process memory write (process_vm_writev) by $(process.name) targeting PID $(params.target_pid)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+    <group>defense_evasion,process_injection,</group>
+  </rule>
+
+  <!-- Privilege escalation (setuid/setgid to 0 from non-root) -->
+  <rule id="100557" level="12">
+    <if_sid>100500</if_sid>
+    <field name="event.name">^PrivilegeEscalation$</field>
+    <description>Fibratus: Privilege escalation attempt to root (uid/gid=0) by $(process.name)</description>
+    <mitre>
+      <id>T1068</id>
+      <id>T1548</id>
+    </mitre>
+    <group>privilege_escalation,</group>
+  </rule>
+
+  <!-- eBPF program load (bpf() BPF_PROG_LOAD) -->
+  <rule id="100558" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event.name">^BpfProgLoad$</field>
+    <description>Fibratus: eBPF program loaded via bpf() syscall by $(process.name) ($(process.cmdline))</description>
+    <mitre>
+      <id>T1014</id>
+    </mitre>
+    <group>persistence,rootkit,ebpf,</group>
+  </rule>
+
   <!-- Native Windows Fibratus behavioral / YARA / callstack alerts (alerts.json) -->
   <rule id="100560" level="3">
     <decoded_as>json</decoded_as>

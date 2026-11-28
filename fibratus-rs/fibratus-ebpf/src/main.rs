@@ -2,10 +2,11 @@
 //!
 //! # Architecture Notes for Human Readers
 //! - Compiles to `bpfel-unknown-none` (`#![no_std]`, `#![no_main]`).
-//! - Attaches exclusively to stable Linux kernel **tracepoints** (`sched:*` and `syscalls:*`).
-//! - Tracepoint argument offsets follow `/sys/kernel/tracing/events/<cat>/<name>/format`
-//!   (uniform 8-byte syscall args starting at offset 16 on both 64-bit x86_64 and aarch64;
-//!   `sched_process_fork` `child_pid` offset is parameterized by architecture).
+//! - Eliminates `/proc` races on process creation by capturing `filename` and `argv`
+//!   directly in `sys_enter_execve` / `sys_enter_execveat` before the process can exit.
+//! - Covers fileless execution (`memfd_create`), memory injection (`process_vm_writev`,
+//!   `ptrace`), privilege escalation (`setuid`, `setgid`), kernel/eBPF rootkits
+//!   (`finit_module`, `init_module`, `bpf`), and DNS hostname resolution (`uprobe/getaddrinfo`).
 
 #![no_std]
 #![no_main]
@@ -15,22 +16,19 @@ use aya_ebpf::{
         bpf_get_current_comm, bpf_get_current_pid_tgid, bpf_get_current_uid_gid,
         bpf_ktime_get_ns, bpf_probe_read_user, bpf_probe_read_user_str_bytes,
     },
-    macros::{map, tracepoint},
+    macros::{map, tracepoint, uprobe},
     maps::RingBuf,
-    programs::TracePointContext,
+    programs::{ProbeContext, TracePointContext},
 };
 use fibratus_common::{RawEventKind, RawKernelEvent};
 
-/// `sched:sched_process_fork` `child_pid` field offset (44 on 64-bit x86_64/aarch64).
 #[cfg(target_arch = "aarch64")]
 const FORK_CHILD_PID_OFFSET: usize = 44;
 #[cfg(not(target_arch = "aarch64"))]
 const FORK_CHILD_PID_OFFSET: usize = 44;
 
-/// `PROT_EXEC` flag for `mmap()` (Sysmon ID 7 ImageLoad detection).
 const PROT_EXEC: i64 = 0x4;
 
-/// Shared 4 MiB kernel-to-userspace ring buffer for telemetry events.
 #[map]
 static EVENTS: RingBuf = RingBuf::with_byte_size(4 * 1024 * 1024, 0);
 
@@ -63,9 +61,64 @@ where
     0
 }
 
+/// Copies up to 6 `argv` strings from user memory into `ev.cmdline` (space-separated).
+/// Bounded loop and fixed slice offsets keep the eBPF verifier satisfied.
+#[inline(always)]
+unsafe fn capture_argv(argv_ptr: u64, dst: &mut [u8; 256]) {
+    if argv_ptr == 0 {
+        return;
+    }
+    let mut offset: usize = 0;
+    for i in 0..6usize {
+        if offset >= 220 {
+            break;
+        }
+        let ptr_addr = (argv_ptr as *const u64).add(i);
+        let arg_ptr = match bpf_probe_read_user::<u64>(ptr_addr) {
+            Ok(p) if p != 0 => p,
+            _ => break,
+        };
+        if offset > 0 && offset < 255 {
+            dst[offset] = b' ';
+            offset += 1;
+        }
+        // Bounded copy up to 64 bytes per argument
+        if let Some(slice) = dst.get_mut(offset..255) {
+            if let Ok(read_bytes) = bpf_probe_read_user_str_bytes(arg_ptr as *const u8, slice) {
+                offset += read_bytes.len();
+            }
+        }
+    }
+}
+
+/// `syscalls:sys_enter_execve` — captures `filename` (offset 16) and `argv` (offset 24)
+/// directly in kernel context to eliminate `/proc/<pid>` race conditions.
 #[tracepoint]
-pub fn sched_process_exec(_ctx: TracePointContext) -> u32 {
-    emit_with(RawEventKind::ProcessExec, |_| {})
+pub fn sys_enter_execve(ctx: TracePointContext) -> u32 {
+    let filename_ptr = unsafe { ctx.read_at::<u64>(16).unwrap_or(0) };
+    let argv_ptr = unsafe { ctx.read_at::<u64>(24).unwrap_or(0) };
+    emit_with(RawEventKind::ProcessExec, |ev| {
+        if filename_ptr != 0 {
+            let _ = unsafe { bpf_probe_read_user_str_bytes(filename_ptr as *const u8, &mut ev.path) };
+        }
+        unsafe { capture_argv(argv_ptr, &mut ev.cmdline) };
+    })
+}
+
+/// `syscalls:sys_enter_execveat` — captures `pathname` (offset 24), `argv` (offset 32),
+/// and `flags` (offset 48, e.g. `AT_EMPTY_PATH` for `memfd_create` fileless execution).
+#[tracepoint]
+pub fn sys_enter_execveat(ctx: TracePointContext) -> u32 {
+    let filename_ptr = unsafe { ctx.read_at::<u64>(24).unwrap_or(0) };
+    let argv_ptr = unsafe { ctx.read_at::<u64>(32).unwrap_or(0) };
+    let flags = unsafe { ctx.read_at::<i64>(48).unwrap_or(0) };
+    emit_with(RawEventKind::ProcessExec, |ev| {
+        ev.arg0 = flags;
+        if filename_ptr != 0 {
+            let _ = unsafe { bpf_probe_read_user_str_bytes(filename_ptr as *const u8, &mut ev.path) };
+        }
+        unsafe { capture_argv(argv_ptr, &mut ev.cmdline) };
+    })
 }
 
 #[tracepoint]
@@ -107,23 +160,20 @@ pub fn sys_enter_unlinkat(ctx: TracePointContext) -> u32 {
 #[derive(Copy, Clone)]
 struct SockAddrIn {
     sin_family: u16,
-    sin_port: u16, // big-endian
-    sin_addr: u32, // big-endian
+    sin_port: u16,
+    sin_addr: u32,
 }
 
 #[repr(C)]
 #[derive(Copy, Clone)]
 struct SockAddrIn6 {
     sin6_family: u16,
-    sin6_port: u16,     // big-endian
+    sin6_port: u16,
     sin6_flowinfo: u32,
     sin6_addr: [u8; 16],
     sin6_scope_id: u32,
 }
 
-/// Tracepoint: `syscalls:sys_enter_connect`
-/// Supports both IPv4 (`AF_INET == 2`) and IPv6 (`AF_INET6 == 10`).
-/// Connections targeting port 53 are classified as `DnsQuery` (Sysmon ID 22).
 #[tracepoint]
 pub fn sys_enter_connect(ctx: TracePointContext) -> u32 {
     let sockaddr_ptr = unsafe { ctx.read_at::<u64>(24).unwrap_or(0) };
@@ -136,16 +186,14 @@ pub fn sys_enter_connect(ctx: TracePointContext) -> u32 {
         if let Ok(family) = unsafe { bpf_probe_read_user::<u16>(sockaddr_ptr as *const u16) } {
             if family == 2 {
                 if let Ok(sa) = unsafe { bpf_probe_read_user::<SockAddrIn>(sockaddr_ptr as *const SockAddrIn) } {
-                    let port_host = u16::from_be(sa.sin_port);
-                    if port_host == 53 {
+                    if u16::from_be(sa.sin_port) == 53 {
                         kind = RawEventKind::DnsQuery;
                     }
                     packed = ((2u64 << 48) | ((sa.sin_addr as u64) << 16) | (sa.sin_port as u64)) as i64;
                 }
             } else if family == 10 {
                 if let Ok(sa6) = unsafe { bpf_probe_read_user::<SockAddrIn6>(sockaddr_ptr as *const SockAddrIn6) } {
-                    let port_host = u16::from_be(sa6.sin6_port);
-                    if port_host == 53 {
+                    if u16::from_be(sa6.sin6_port) == 53 {
                         kind = RawEventKind::DnsQuery;
                     }
                     packed = (10u64 << 48) as i64;
@@ -166,6 +214,19 @@ pub fn sys_enter_connect(ctx: TracePointContext) -> u32 {
         if is_v6 {
             ev.path[..18].copy_from_slice(&v6_buf);
         }
+    })
+}
+
+/// `uprobe/getaddrinfo` on `libc.so.6` — captures the plaintext hostname (`node`, arg0)
+/// before DNS/DoH/DoT resolution.
+#[uprobe]
+pub fn uprobe_getaddrinfo(ctx: ProbeContext) -> u32 {
+    let node_ptr: u64 = ctx.arg(0).unwrap_or(0);
+    if node_ptr == 0 {
+        return 0;
+    }
+    emit_with(RawEventKind::DnsQuery, |ev| {
+        let _ = unsafe { bpf_probe_read_user_str_bytes(node_ptr as *const u8, &mut ev.path) };
     })
 }
 
@@ -196,9 +257,6 @@ pub fn sys_enter_init_module(_ctx: TracePointContext) -> u32 {
     emit_with(RawEventKind::ModuleLoad, |_| {})
 }
 
-/// Tracepoint: `syscalls:sys_enter_mmap`
-/// Emits `ImageLoad` (Sysmon ID 7) when `PROT_EXEC` is requested on a file descriptor (`fd >= 0`).
-/// Tracepoint offsets: `prot` at 32, `fd` at 48.
 #[tracepoint]
 pub fn sys_enter_mmap(ctx: TracePointContext) -> u32 {
     let prot = unsafe { ctx.read_at::<i64>(32).unwrap_or(0) };
@@ -208,6 +266,55 @@ pub fn sys_enter_mmap(ctx: TracePointContext) -> u32 {
     }
     emit_with(RawEventKind::ImageLoad, |ev| {
         ev.arg0 = fd;
+    })
+}
+
+/// `syscalls:sys_enter_memfd_create` — fileless anonymous memory-backed file creation.
+#[tracepoint]
+pub fn sys_enter_memfd_create(ctx: TracePointContext) -> u32 {
+    let uname_ptr = unsafe { ctx.read_at::<u64>(16).unwrap_or(0) };
+    let flags = unsafe { ctx.read_at::<i64>(24).unwrap_or(0) };
+    emit_with(RawEventKind::MemfdCreate, |ev| {
+        ev.arg0 = flags;
+        if uname_ptr != 0 {
+            let _ = unsafe { bpf_probe_read_user_str_bytes(uname_ptr as *const u8, &mut ev.path) };
+        }
+    })
+}
+
+/// `syscalls:sys_enter_process_vm_writev` — cross-process memory injection.
+#[tracepoint]
+pub fn sys_enter_process_vm_writev(ctx: TracePointContext) -> u32 {
+    let target_pid = unsafe { ctx.read_at::<i64>(16).unwrap_or(0) };
+    emit_with(RawEventKind::ProcessVmWrite, |ev| {
+        ev.ppid = target_pid as u32;
+    })
+}
+
+/// `syscalls:sys_enter_setuid` — privilege change / escalation (`uid` at offset 16).
+#[tracepoint]
+pub fn sys_enter_setuid(ctx: TracePointContext) -> u32 {
+    let target_uid = unsafe { ctx.read_at::<i64>(16).unwrap_or(-1) };
+    emit_with(RawEventKind::PrivilegeChange, |ev| {
+        ev.arg0 = target_uid;
+    })
+}
+
+/// `syscalls:sys_enter_setgid` — privilege change / escalation (`gid` at offset 16).
+#[tracepoint]
+pub fn sys_enter_setgid(ctx: TracePointContext) -> u32 {
+    let target_gid = unsafe { ctx.read_at::<i64>(16).unwrap_or(-1) };
+    emit_with(RawEventKind::PrivilegeChange, |ev| {
+        ev.arg0 = target_gid;
+    })
+}
+
+/// `syscalls:sys_enter_bpf` — eBPF syscall (`cmd` at offset 16, e.g. `BPF_PROG_LOAD = 5`).
+#[tracepoint]
+pub fn sys_enter_bpf(ctx: TracePointContext) -> u32 {
+    let cmd = unsafe { ctx.read_at::<i64>(16).unwrap_or(-1) };
+    emit_with(RawEventKind::BpfSyscall, |ev| {
+        ev.arg0 = cmd;
     })
 }
 

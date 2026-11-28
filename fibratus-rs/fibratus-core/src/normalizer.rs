@@ -35,11 +35,22 @@ pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {
         Some(RawEventKind::ProcessExec)
         | Some(RawEventKind::FileDelete)
         | Some(RawEventKind::Ptrace)
-        | Some(RawEventKind::ModuleLoad) => true,
-        Some(RawEventKind::NetConnect) | Some(RawEventKind::DnsQuery) => {
+        | Some(RawEventKind::ModuleLoad)
+        | Some(RawEventKind::MemfdCreate)
+        | Some(RawEventKind::ProcessVmWrite) => true,
+        Some(RawEventKind::PrivilegeChange) => raw.arg0 == 0 && raw.uid != 0,
+        Some(RawEventKind::BpfSyscall) => raw.arg0 == 5, // BPF_PROG_LOAD
+        Some(RawEventKind::NetConnect) => {
             let family = ((raw.arg0 as u64) >> 48) as u16;
-            // Only emit real IPv4 (AF_INET=2) / IPv6 (AF_INET6=10) network events, not AF_UNIX/AF_NETLINK
             family == 2 || family == 10
+        }
+        Some(RawEventKind::DnsQuery) => {
+            if raw.arg0 != 0 {
+                let family = ((raw.arg0 as u64) >> 48) as u16;
+                family == 2 || family == 10
+            } else {
+                !cstr_bytes_to_string(&raw.path).is_empty()
+            }
         }
         Some(RawEventKind::ImageLoad) => {
             let path = cstr_bytes_to_string(&raw.path);
@@ -88,6 +99,10 @@ pub fn map_kind(kind: u32) -> (EventCategory, &'static str) {
         Some(RawEventKind::ModuleLoad) => (EventCategory::Image, "LoadModule"),
         Some(RawEventKind::ImageLoad) => (EventCategory::Image, "LoadImage"),
         Some(RawEventKind::DnsQuery) => (EventCategory::Network, "DnsQuery"),
+        Some(RawEventKind::MemfdCreate) => (EventCategory::File, "MemfdCreate"),
+        Some(RawEventKind::ProcessVmWrite) => (EventCategory::Process, "ProcessVmWrite"),
+        Some(RawEventKind::PrivilegeChange) => (EventCategory::Process, "PrivilegeEscalation"),
+        Some(RawEventKind::BpfSyscall) => (EventCategory::Image, "BpfProgLoad"),
         None => (EventCategory::Process, "UnknownEvent"),
     }
 }
@@ -150,6 +165,12 @@ pub fn normalize_event(
     if is_net {
         if let Some(endpoint) = format_sockaddr_from_raw(raw) {
             params.insert("path".to_string(), serde_json::Value::String(endpoint));
+        } else {
+            let host_query = cstr_bytes_to_string(&raw.path);
+            if !host_query.is_empty() {
+                params.insert("path".to_string(), serde_json::Value::String(host_query.clone()));
+                params.insert("query_name".to_string(), serde_json::Value::String(host_query));
+            }
         }
     } else {
         let path = cstr_bytes_to_string(&raw.path);
@@ -163,7 +184,29 @@ pub fn normalize_event(
     } else if raw.kind == RawEventKind::Ptrace as u32 {
         params.insert("ptrace_request".to_string(), serde_json::json!(raw.arg0));
         params.insert("target_pid".to_string(), serde_json::json!(raw.ppid));
+    } else if raw.kind == RawEventKind::ProcessVmWrite as u32 {
+        params.insert("target_pid".to_string(), serde_json::json!(raw.ppid));
+    } else if raw.kind == RawEventKind::PrivilegeChange as u32 {
+        params.insert("target_id".to_string(), serde_json::json!(raw.arg0));
+    } else if raw.kind == RawEventKind::BpfSyscall as u32 {
+        params.insert("bpf_cmd".to_string(), serde_json::json!(raw.arg0));
     }
+
+    // Prefer eBPF-captured filename/argv to eliminate /proc race conditions on short-lived processes.
+    let ebpf_path = cstr_bytes_to_string(&raw.path);
+    let ebpf_cmdline = cstr_bytes_to_string(&raw.cmdline);
+    let exe = snap.exe.clone().or_else(|| {
+        if raw.kind == RawEventKind::ProcessExec as u32 && !ebpf_path.is_empty() {
+            Some(ebpf_path)
+        } else {
+            None
+        }
+    });
+    let cmdline = if raw.kind == RawEventKind::ProcessExec as u32 && !ebpf_cmdline.is_empty() {
+        Some(ebpf_cmdline)
+    } else {
+        snap.cmdline.clone()
+    };
 
     FibratusEvent {
         integration: "fibratus".to_string(),
@@ -182,8 +225,8 @@ pub fn normalize_event(
         },
         process: ProcessContext {
             name: proc_name,
-            exe: snap.exe.clone(),
-            cmdline: snap.cmdline.clone(),
+            exe,
+            cmdline,
             cwd: snap.cwd.clone(),
             parent_name: snap.parent_name.clone(),
             parent_exe: snap.parent_exe.clone(),
