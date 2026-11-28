@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  regressions-and-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable + musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Validate shell scripts
+        run: |
+          bash -n scripts/lab.sh scripts/run-regressions.sh scripts/build-ebpf.sh scripts/package-release.sh \
+                  deploy/linux/install-combined-linux.sh wazuh-rules/install-ruleset.sh
+
+      - name: Run regression suite (XML, NDJSON, Rust tests, Python tray tests)
+        run: ./scripts/run-regressions.sh
+
+      - name: Build static musl fibratus-rs binary (--features ebpf)
+        run: |
+          cd fibratus-rs
+          cargo build --release --target x86_64-unknown-linux-musl -p fibratus-core --features ebpf

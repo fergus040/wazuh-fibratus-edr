@@ -28,10 +28,11 @@ chmod 0755 "${STAGE_DIR}/bin/fibratus-rs"
 chmod 0644 "${STAGE_DIR}/bin/fibratus-ebpf"
 
 cp "${REPO_ROOT}/deploy/linux/install-combined-linux.sh" "${STAGE_DIR}/"
+cp "${REPO_ROOT}/deploy/linux/uninstall-combined-linux.sh" "${STAGE_DIR}/"
 cp "${REPO_ROOT}/deploy/linux/fibratus-rs.service" "${STAGE_DIR}/"
 cp "${REPO_ROOT}/deploy/linux/ossec-fibratus-localfile.conf" "${STAGE_DIR}/"
 cp "${REPO_ROOT}/deploy/linux/ossec-clamav-localfile.conf" "${STAGE_DIR}/"
-chmod 0755 "${STAGE_DIR}/install-combined-linux.sh"
+chmod 0755 "${STAGE_DIR}/install-combined-linux.sh" "${STAGE_DIR}/uninstall-combined-linux.sh"
 
 cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.py" "${STAGE_DIR}/tray/"
 cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.desktop" "${STAGE_DIR}/tray/"
@@ -44,7 +45,11 @@ cp "${REPO_ROOT}/wazuh-rules/install-ruleset.sh" "${STAGE_DIR}/wazuh-manager-rul
 cp "${REPO_ROOT}/wazuh-rules/tests/sample_events.ndjson" "${STAGE_DIR}/wazuh-manager-ruleset/"
 chmod 0755 "${STAGE_DIR}/wazuh-manager-ruleset/install-ruleset.sh"
 
-# 3. End-user & administrator documentation
+# 3. End-user & administrator documentation + License / SBOM
+"${SCRIPT_DIR}/generate-sbom.sh" "${DIST_DIR}/SBOM.cdx.json"
+cp "${REPO_ROOT}/LICENSE" "${STAGE_DIR}/"
+cp "${REPO_ROOT}/ACKNOWLEDGEMENTS.md" "${STAGE_DIR}/"
+cp "${DIST_DIR}/SBOM.cdx.json" "${STAGE_DIR}/"
 cp "${REPO_ROOT}/docs/DISTRIBUTION_GUIDE.md" "${STAGE_DIR}/docs/"
 cp "${REPO_ROOT}/docs/USER_GUIDE.md" "${STAGE_DIR}/docs/"
 cp "${REPO_ROOT}/docs/RULES_REFERENCE.md" "${STAGE_DIR}/docs/"
@@ -147,10 +152,14 @@ rm -rf "${WIN_STAGE}"
 mkdir -p "${WIN_STAGE}/tray" "${WIN_STAGE}/wazuh-manager-ruleset" "${WIN_STAGE}/docs"
 
 cp "${REPO_ROOT}/deploy/windows/Install-CombinedWazuhFibratus.ps1" "${WIN_STAGE}/"
+cp "${REPO_ROOT}/deploy/windows/Uninstall-CombinedWazuhFibratus.ps1" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/fibratus.yml" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/ossec-fibratus-localfile.conf" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/ossec-defender-localfile.conf" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/tray/EdrTray.ps1" "${WIN_STAGE}/tray/"
+cp "${REPO_ROOT}/LICENSE" "${WIN_STAGE}/"
+cp "${REPO_ROOT}/ACKNOWLEDGEMENTS.md" "${WIN_STAGE}/"
+cp "${DIST_DIR}/SBOM.cdx.json" "${WIN_STAGE}/"
 
 cp "${REPO_ROOT}/wazuh-rules/rules/0500-fibratus_rules.xml" "${WIN_STAGE}/wazuh-manager-ruleset/"
 cp "${REPO_ROOT}/wazuh-rules/install-ruleset.sh" "${WIN_STAGE}/wazuh-manager-ruleset/"
@@ -193,7 +202,7 @@ PY
 # 7. Generate SHA256SUMS
 (
   cd "${DIST_DIR}"
-  FILES=("${BUNDLE_NAME}.tar.gz" "${WIN_BUNDLE_NAME}.zip")
+  FILES=("${BUNDLE_NAME}.tar.gz" "${WIN_BUNDLE_NAME}.zip" "SBOM.cdx.json")
   if [ -f "$(basename "${DEB_PKG}")" ]; then
     FILES+=("$(basename "${DEB_PKG}")")
   fi

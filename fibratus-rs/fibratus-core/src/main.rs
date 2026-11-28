@@ -12,7 +12,9 @@ use fibratus_core::normalizer::normalize_event;
 use fibratus_core::proc_enrich::read_proc_snapshot;
 use fibratus_core::sink::RotatingJsonSink;
 use std::path::{Path, PathBuf};
-use tracing::{info, warn};
+#[cfg(not(feature = "ebpf"))]
+use tracing::warn;
+use tracing::info;
 
 #[derive(Parser, Debug)]
 #[command(name = "fibratus-rs", version, about = "Linux EDR telemetry agent for Wazuh")]
