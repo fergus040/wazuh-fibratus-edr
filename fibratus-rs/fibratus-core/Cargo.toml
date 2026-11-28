@@ -13,6 +13,7 @@ ebpf = ["dep:aya", "dep:tokio"]
 fibratus-common = { path = "../fibratus-common" }
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml.workspace = true
 chrono.workspace = true
 clap.workspace = true
 tracing.workspace = true

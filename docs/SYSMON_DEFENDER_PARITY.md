@@ -7,12 +7,14 @@ This guide maps **Windows Sysmon** and **Windows Defender** telemetry to their L
 | Sysmon Event ID | Windows Telemetry | Linux (`fibratus-rs` eBPF + `/proc`) | Wazuh Rule(s) |
 | :--- | :--- | :--- | :--- |
 | **ID 1: Process Create** | `CreateProcess` + `Image`, `CommandLine`, `ParentImage`, `Hashes` | `sched:sched_process_exec` → `CreateProcess` with `exe`, `cmdline`, `cwd`, `parent_name`, `parent_exe`, and cached **SHA-256** (`process.sha256`) | `100501`, `100510`, `100511`, `100540` |
-| **ID 3: Network Connect** | `Connect` (`DestinationIp`, `DestinationPort`) | `syscalls:sys_enter_connect` → `Connect` with `params.path` (`ip:port`) | `100530` |
+| **ID 3: Network Connect** | `Connect` (`DestinationIp`, `DestinationPort`) | `syscalls:sys_enter_connect` → `Connect` with `params.path` (IPv4 `ip:port` & IPv6 `[ip]:port`) | `100530` |
 | **ID 5: Process Terminate** | `TerminateProcess` | `sched:sched_process_exit` → `TerminateProcess` with `params.exit_code` | `100500` |
 | **ID 6: Driver Load** | `LoadImage` (`.sys` kernel driver) | `syscalls:sys_enter_finit_module` / `init_module` → `LoadModule` | `100550` (Level 12, `T1547.006`) |
+| **ID 7: Image Load** | `LoadImage` (`.dll`) | `syscalls:sys_enter_mmap` (`PROT_EXEC`) + `/proc/<pid>/fd` → `LoadImage` | `100553` (Level 10, `T1055.001`) |
 | **ID 8 / 10: Remote Thread / Process Access** | `CreateRemoteThread` / `OpenProcess` | `syscalls:sys_enter_ptrace` → `Ptrace` with `params.ptrace_request`, `params.target_pid` | `100552` (Level 12, `T1055`) |
 | **ID 11: File Create / Open** | `CreateFile` | `syscalls:sys_enter_openat` → `OpenFile` (high-signal credential & persistence paths) | `100520`, `100551` |
 | **ID 12–14: Registry Persistence** | `RegSetValue` / `RegCreateKey` | Linux persistence files: `/etc/systemd/system`, `/etc/cron*`, `/etc/ld.so.preload`, `/etc/pam.d`, `/etc/sudoers` | `100551` (Level 10, `T1547`, `T1053`) |
+| **ID 22: DNS Query** | `DnsQuery` | `syscalls:sys_enter_connect` (port 53, IPv4/IPv6) → `DnsQuery` | `100554` (Level 3) |
 | **ID 23 / 26: File Delete** | `DeleteFile` | `syscalls:sys_enter_unlinkat` → `DeleteFile` | `100521` (Level 10, `T1070`) |
 
 ## 2. Windows Defender Equivalence on Linux

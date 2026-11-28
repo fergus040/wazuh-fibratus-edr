@@ -8,6 +8,7 @@ use chrono::Utc;
 use clap::Parser;
 use fibratus_common::schema::HostInfo;
 use fibratus_common::{RawEventKind, RawKernelEvent};
+use fibratus_core::config::FibratusConfig;
 use fibratus_core::normalizer::normalize_event;
 use fibratus_core::proc_enrich::read_proc_snapshot;
 use fibratus_core::sink::RotatingJsonSink;
@@ -34,6 +35,10 @@ struct Cli {
     /// Emit synthetic Linux process/file/network events for lab & regression testing.
     #[arg(long, default_value_t = false)]
     simulate: bool,
+
+    /// Optional YAML config file (e.g. /etc/fibratus/fibratus.yml).
+    #[arg(long)]
+    config: Option<PathBuf>,
 
     /// Filter out high-volume noisy events (read-only opens, fork/exit) to prevent agent queue saturation.
     #[arg(long, default_value_t = false)]
@@ -86,11 +91,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let cli = Cli::parse();
-    let max_bytes = cli.rotate_mb * 1024 * 1024;
-    let mut sink = RotatingJsonSink::open(&cli.output, max_bytes)?;
+    let cfg = match cli.config.as_deref() {
+        Some(p) => FibratusConfig::from_file(p)?,
+        None => FibratusConfig::default(),
+    };
+    let output_path = cfg.output.unwrap_or(cli.output);
+    let rotate_mb = cfg.rotate_mb.unwrap_or(cli.rotate_mb);
+    let ebpf_obj = cfg.ebpf_obj.map(PathBuf::from).unwrap_or(cli.ebpf_obj);
+    let high_signal = cli.high_signal || cfg.high_signal.unwrap_or(false);
+
+    let max_bytes = rotate_mb * 1024 * 1024;
+    let mut sink = RotatingJsonSink::open(&output_path, max_bytes)?;
     let host = current_host_info();
 
-    info!(output = %cli.output, simulate = cli.simulate, "Starting fibratus-rs");
+    info!(output = %output_path, simulate = cli.simulate, high_signal, "Starting fibratus-rs");
 
     if cli.simulate {
         run_simulation(&mut sink, &host)?;
@@ -104,17 +118,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .enable_all()
             .build()?;
         rt.block_on(fibratus_core::ebpf_loader::run_ebpf_loop(
-            &cli.ebpf_obj,
+            &ebpf_obj,
             &mut sink,
             &host,
-            cli.high_signal,
+            high_signal,
         ))?;
         Ok(())
     }
 
     #[cfg(not(feature = "ebpf"))]
     {
-        let _ = cli.ebpf_obj;
+        let _ = ebpf_obj;
         warn!("Built without --features ebpf. Run with --simulate or rebuild with --features ebpf.");
         Ok(())
     }

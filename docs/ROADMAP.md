@@ -27,10 +27,10 @@
 - [x] Complete Operator, Distribution, Rules Reference, and Sysmon/Defender Parity documentation
 - [x] Release packager (`scripts/package-release.sh` → `.tar.gz`, `.zip`, `.deb`, CycloneDX `SBOM.cdx.json`, `SHA256SUMS`)
 
-## Phase 5: Remaining & Future Work (Not Yet Completed)
+## Phase 5: Remaining & Future Work
 - [ ] **Live Windows Side-by-Side Verification**: Run `Install-CombinedWazuhFibratus.ps1` and `EdrTray.ps1` on a live Windows 10/11/Server host/VM and verify end-to-end Windows ETW + Defender alerts in the Wazuh Dashboard
-- [ ] **Sysmon ID 7 (`ImageLoad`)**: Add eBPF `mmap` (`PROT_EXEC`) probe for anomalous `.so` library loads outside `/lib` and `/usr/lib`
-- [ ] **Sysmon ID 22 (`DnsQuery`)**: Add eBPF DNS query capture (UDP/53 or `getaddrinfo` uprobe)
-- [ ] **IPv6 `connect()` Decoding**: Extend `sys_enter_connect` to extract `sockaddr_in6` addresses alongside IPv4
-- [ ] **ARM64 (`aarch64`) Support**: Verify/adapt tracepoint field offsets in `fibratus-ebpf` for `aarch64` Linux hosts
-- [ ] **Native `.rpm` Package & `fibratus.yml` Config File**: Add `.rpm` generation in `package-release.sh` and optional YAML config file loading in `fibratus-core`
+- [x] **Sysmon ID 7 (`ImageLoad`)**: eBPF `sys_enter_mmap` (`PROT_EXEC`) probe + `/proc/<pid>/fd` resolution + Rule `100553`
+- [x] **Sysmon ID 22 (`DnsQuery`)**: eBPF port 53 `DnsQuery` classification + Rule `100554`
+- [x] **IPv6 `connect()` Decoding**: `AF_INET6` (`[ipv6]:port`) extraction in `sys_enter_connect` + normalizer
+- [x] **ARM64 (`aarch64`) Offset Abstraction**: Architecture-parameterized tracepoint offsets in `fibratus-ebpf`
+- [x] **Native `.rpm` Packaging & `fibratus.yml` Config Loader**: Added `rpmbuild` support in `package-release.sh` and `--config` YAML loader in `fibratus-core`

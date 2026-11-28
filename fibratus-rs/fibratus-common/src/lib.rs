@@ -34,6 +34,10 @@ pub enum RawEventKind {
     Ptrace = 7,
     /// `syscalls:sys_enter_finit_module` / `init_module` — kernel module load (Sysmon ID 6).
     ModuleLoad = 8,
+    /// `syscalls:sys_enter_mmap` (`PROT_EXEC` file-backed) — shared library / image load (Sysmon ID 7).
+    ImageLoad = 9,
+    /// `syscalls:sys_enter_connect` to port 53 — DNS query (Sysmon ID 22).
+    DnsQuery = 10,
 }
 
 impl RawEventKind {
@@ -48,6 +52,8 @@ impl RawEventKind {
             6 => Some(Self::NetConnect),
             7 => Some(Self::Ptrace),
             8 => Some(Self::ModuleLoad),
+            9 => Some(Self::ImageLoad),
+            10 => Some(Self::DnsQuery),
             _ => None,
         }
     }

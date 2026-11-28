@@ -132,4 +132,26 @@
     <group>defense_evasion,privilege_escalation,process_injection,</group>
   </rule>
 
+  <!-- Anomalous shared library / image load from temp/user paths (Sysmon ID 7 parity) -->
+  <rule id="100553" level="10">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^image$</field>
+    <field name="event.name">^LoadImage$</field>
+    <field name="params.path" type="pcre2">^(/tmp/|/dev/shm/|/var/tmp/)</field>
+    <description>Fibratus: Executable image loaded from temporary path ($(params.path)) by $(process.name)</description>
+    <mitre>
+      <id>T1055.001</id>
+    </mitre>
+    <group>defense_evasion,dll_hijacking,</group>
+  </rule>
+
+  <!-- DNS query telemetry (Sysmon ID 22 parity) -->
+  <rule id="100554" level="3">
+    <if_sid>100500</if_sid>
+    <field name="event.category">^network$</field>
+    <field name="event.name">^DnsQuery$</field>
+    <description>Fibratus: DNS query initiated by $(process.name) to $(params.path)</description>
+    <group>network_activity,dns,</group>
+  </rule>
+
 </group>

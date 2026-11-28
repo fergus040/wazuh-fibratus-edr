@@ -10,8 +10,10 @@
 use chrono::{TimeZone, Utc};
 use fibratus_common::schema::{EventCategory, FibratusEvent, HostInfo, SCHEMA_VERSION};
 use fibratus_common::{RawEventKind, RawKernelEvent};
+use fibratus_core::config::FibratusConfig;
 use fibratus_core::normalizer::{
-    format_packed_sockaddr, is_high_signal_event, map_kind, normalize_event, should_exclude_comm,
+    format_packed_sockaddr, format_sockaddr_from_raw, is_high_signal_event, map_kind,
+    normalize_event, should_exclude_comm,
 };
 use fibratus_core::proc_enrich::{read_proc_snapshot, HashCache};
 use fibratus_core::sink::RotatingJsonSink;
@@ -209,5 +211,53 @@ fn regression_sha256_hash_cache_and_persistence_filter() {
 
     let ev_mod = RawKernelEvent::zeroed(RawEventKind::ModuleLoad);
     assert!(is_high_signal_event(&ev_mod));
+}
+
+#[test]
+fn regression_ipv6_imageload_dnsquery_and_yaml_config() {
+    assert_eq!(
+        map_kind(RawEventKind::ImageLoad as u32),
+        (EventCategory::Image, "LoadImage")
+    );
+    assert_eq!(
+        map_kind(RawEventKind::DnsQuery as u32),
+        (EventCategory::Network, "DnsQuery")
+    );
+
+    // IPv6 [2001:db8::1]:443
+    let mut raw_v6 = RawKernelEvent::zeroed(RawEventKind::NetConnect);
+    raw_v6.arg0 = (10u64 << 48) as i64;
+    let ip6 = std::net::Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1);
+    raw_v6.path[..16].copy_from_slice(&ip6.octets());
+    let port_bytes = 443u16.to_be().to_ne_bytes();
+    raw_v6.path[16] = port_bytes[0];
+    raw_v6.path[17] = port_bytes[1];
+    assert_eq!(
+        format_sockaddr_from_raw(&raw_v6).as_deref(),
+        Some("[2001:db8::1]:443")
+    );
+
+    // ImageLoad high-signal filtering: /usr/lib/foo.so filtered, /tmp/evil.so kept
+    let mut img_sys = RawKernelEvent::zeroed(RawEventKind::ImageLoad);
+    img_sys.path[..16].copy_from_slice(b"/usr/lib/libc.so");
+    assert!(!is_high_signal_event(&img_sys));
+
+    let mut img_tmp = RawKernelEvent::zeroed(RawEventKind::ImageLoad);
+    img_tmp.path[..12].copy_from_slice(b"/tmp/evil.so");
+    assert!(is_high_signal_event(&img_tmp));
+
+    // YAML config loader
+    let dir = temp_test_dir("yamlcfg");
+    let cfg_path = dir.join("fibratus.yml");
+    fs::write(
+        &cfg_path,
+        "output: /var/log/fibratus/custom.json\nrotate_mb: 100\nhigh_signal: true\n",
+    )
+    .unwrap();
+    let cfg = FibratusConfig::from_file(&cfg_path).unwrap();
+    assert_eq!(cfg.output.as_deref(), Some("/var/log/fibratus/custom.json"));
+    assert_eq!(cfg.rotate_mb, Some(100));
+    assert_eq!(cfg.high_signal, Some(true));
+    let _ = fs::remove_dir_all(&dir);
 }
 

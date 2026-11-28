@@ -10,7 +10,7 @@ use fibratus_common::schema::{
 };
 use fibratus_common::{RawEventKind, RawKernelEvent};
 use std::collections::BTreeMap;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// Processes excluded by default to prevent telemetry feedback loops.
 const EXCLUDED_COMMS: &[&str] = &[
@@ -32,8 +32,17 @@ pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {
         Some(RawEventKind::ProcessExec)
         | Some(RawEventKind::FileDelete)
         | Some(RawEventKind::NetConnect)
+        | Some(RawEventKind::DnsQuery)
         | Some(RawEventKind::Ptrace)
         | Some(RawEventKind::ModuleLoad) => true,
+        Some(RawEventKind::ImageLoad) => {
+            let path = cstr_bytes_to_string(&raw.path);
+            !path.is_empty()
+                && !path.starts_with("/lib/")
+                && !path.starts_with("/usr/lib/")
+                && !path.starts_with("/usr/lib64/")
+                && !path.starts_with("/lib64/")
+        }
         Some(RawEventKind::FileOpen) => {
             let path = cstr_bytes_to_string(&raw.path);
             path.starts_with("/etc/shadow")
@@ -66,18 +75,18 @@ pub fn map_kind(kind: u32) -> (EventCategory, &'static str) {
         Some(RawEventKind::NetConnect) => (EventCategory::Network, "Connect"),
         Some(RawEventKind::Ptrace) => (EventCategory::Process, "Ptrace"),
         Some(RawEventKind::ModuleLoad) => (EventCategory::Image, "LoadModule"),
+        Some(RawEventKind::ImageLoad) => (EventCategory::Image, "LoadImage"),
+        Some(RawEventKind::DnsQuery) => (EventCategory::Network, "DnsQuery"),
         None => (EventCategory::Process, "UnknownEvent"),
     }
 }
 
-/// Decodes the packed `arg0` emitted by `sys_enter_connect` into `a.b.c.d:port`.
-///
-/// Layout: `((family as u64) << 48) | ((sin_addr_be as u64) << 16) | (sin_port_be as u64)`.
-pub fn format_packed_sockaddr(packed: i64) -> Option<String> {
-    if packed == 0 {
+/// Decodes IPv4 (`AF_INET == 2`) or IPv6 (`AF_INET6 == 10`) endpoint from `raw.arg0` + `raw.path`.
+pub fn format_sockaddr_from_raw(raw: &RawKernelEvent) -> Option<String> {
+    if raw.arg0 == 0 {
         return None;
     }
-    let val = packed as u64;
+    let val = raw.arg0 as u64;
     let family = (val >> 48) as u16;
     if family == 2 {
         let addr_be = ((val >> 16) & 0xFFFF_FFFF) as u32;
@@ -85,9 +94,23 @@ pub fn format_packed_sockaddr(packed: i64) -> Option<String> {
         let ip = Ipv4Addr::from(u32::from_be(addr_be));
         let port = u16::from_be(port_be);
         Some(format!("{ip}:{port}"))
+    } else if family == 10 {
+        let mut octets = [0u8; 16];
+        octets.copy_from_slice(&raw.path[..16]);
+        let ip6 = Ipv6Addr::from(octets);
+        let port_be = u16::from_ne_bytes([raw.path[16], raw.path[17]]);
+        let port = u16::from_be(port_be);
+        Some(format!("[{ip6}]:{port}"))
     } else {
         Some(format!("af:{family}"))
     }
+}
+
+/// Decodes the packed `arg0` emitted by `sys_enter_connect` into `a.b.c.d:port`.
+pub fn format_packed_sockaddr(packed: i64) -> Option<String> {
+    let mut dummy = RawKernelEvent::zeroed(RawEventKind::NetConnect);
+    dummy.arg0 = packed;
+    format_sockaddr_from_raw(&dummy)
 }
 
 /// Builds a [`FibratusEvent`] from a raw kernel event and a `/proc` snapshot.
@@ -111,12 +134,16 @@ pub fn normalize_event(
         params.insert("comm".to_string(), serde_json::Value::String(comm));
     }
 
-    let path = cstr_bytes_to_string(&raw.path);
-    if !path.is_empty() {
-        params.insert("path".to_string(), serde_json::Value::String(path));
-    } else if raw.kind == RawEventKind::NetConnect as u32 {
-        if let Some(endpoint) = format_packed_sockaddr(raw.arg0) {
+    let is_net = raw.kind == RawEventKind::NetConnect as u32
+        || raw.kind == RawEventKind::DnsQuery as u32;
+    if is_net {
+        if let Some(endpoint) = format_sockaddr_from_raw(raw) {
             params.insert("path".to_string(), serde_json::Value::String(endpoint));
+        }
+    } else {
+        let path = cstr_bytes_to_string(&raw.path);
+        if !path.is_empty() {
+            params.insert("path".to_string(), serde_json::Value::String(path));
         }
     }
 

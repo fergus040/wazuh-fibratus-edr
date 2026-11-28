@@ -31,6 +31,7 @@ const TRACEPOINTS: &[(&str, &str, &str)] = &[
     ("sys_enter_ptrace", "syscalls", "sys_enter_ptrace"),
     ("sys_enter_finit_module", "syscalls", "sys_enter_finit_module"),
     ("sys_enter_init_module", "syscalls", "sys_enter_init_module"),
+    ("sys_enter_mmap", "syscalls", "sys_enter_mmap"),
 ];
 
 /// Loads `ebpf_obj_path`, attaches tracepoints, and streams events into `sink` until Ctrl+C.
@@ -86,12 +87,25 @@ pub async fn run_ebpf_loop(
                     }
                     // Safe because we verified length >= size_of::<RawKernelEvent>()
                     // and read_unaligned handles arbitrary ring buffer alignment.
-                    let raw = unsafe {
+                    let mut raw = unsafe {
                         std::ptr::read_unaligned(item.as_ptr() as *const RawKernelEvent)
                     };
                     let comm = cstr_bytes_to_string(&raw.comm);
                     if should_exclude_comm(&comm) {
                         continue;
+                    }
+                    // Resolve /proc/<pid>/fd/<fd> for PROT_EXEC ImageLoad events
+                    if raw.kind == RawEventKind::ImageLoad as u32 && raw.arg0 >= 0 {
+                        let fd_link = Path::new("/proc")
+                            .join(raw.pid.to_string())
+                            .join("fd")
+                            .join(raw.arg0.to_string());
+                        if let Ok(target) = std::fs::read_link(fd_link) {
+                            let s = target.to_string_lossy();
+                            let bytes = s.as_bytes();
+                            let n = bytes.len().min(raw.path.len().saturating_sub(1));
+                            raw.path[..n].copy_from_slice(&bytes[..n]);
+                        }
                     }
                     if high_signal && !is_high_signal_event(&raw) {
                         continue;

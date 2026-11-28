@@ -154,6 +154,61 @@ EOF
   rm -rf "${DEB_ROOT}"
 fi
 
+# 5b. Build .rpm package if rpmbuild is available
+RPM_PKG=""
+if command -v rpmbuild >/dev/null 2>&1; then
+  RPM_TOP="${DIST_DIR}/rpmbuild"
+  rm -rf "${RPM_TOP}"
+  mkdir -p "${RPM_TOP}"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+  cat > "${RPM_TOP}/SPECS/fibratus-edr-wazuh.spec" <<EOF
+Name:           fibratus-edr-wazuh
+Version:        ${VERSION}
+Release:        1%{?dist}
+Summary:        Fibratus-RS Linux eBPF EDR collector, ClamAV integration, and tray status indicator for Wazuh
+License:        Apache-2.0
+BuildArch:      x86_64
+Requires:       wazuh-agent >= 4.9.0, clamav, clamd, python3, python3-gobject, gtk3
+
+%description
+Fibratus-RS Linux eBPF EDR collector, ClamAV integration, and taskbar tray status indicator for Wazuh.
+
+%install
+mkdir -p %{buildroot}/usr/local/bin %{buildroot}/usr/local/lib/fibratus %{buildroot}/usr/local/share/fibratus-tray/icons
+mkdir -p %{buildroot}/etc/systemd/system %{buildroot}/etc/xdg/autostart %{buildroot}/etc/polkit-1/rules.d %{buildroot}/etc/fibratus-wazuh
+install -m 0755 "${MUSL_BIN}" %{buildroot}/usr/local/bin/fibratus-rs
+install -m 0644 "${EBPF_ELF}" %{buildroot}/usr/local/lib/fibratus/fibratus-ebpf
+install -m 0644 "${REPO_ROOT}/deploy/linux/fibratus-rs.service" %{buildroot}/etc/systemd/system/fibratus-rs.service
+install -m 0755 "${REPO_ROOT}/deploy/linux/tray/edr-tray.py" %{buildroot}/usr/local/bin/edr-tray
+install -m 0644 "${REPO_ROOT}/deploy/linux/tray/icons/"*.svg %{buildroot}/usr/local/share/fibratus-tray/icons/
+install -m 0644 "${REPO_ROOT}/deploy/linux/tray/edr-tray.desktop" %{buildroot}/etc/xdg/autostart/edr-tray.desktop
+install -m 0644 "${REPO_ROOT}/deploy/linux/tray/49-fibratus-edr-tray.rules" %{buildroot}/etc/polkit-1/rules.d/49-fibratus-edr-tray.rules
+install -m 0644 "${REPO_ROOT}/deploy/linux/ossec-fibratus-localfile.conf" %{buildroot}/etc/fibratus-wazuh/
+install -m 0644 "${REPO_ROOT}/deploy/linux/ossec-clamav-localfile.conf" %{buildroot}/etc/fibratus-wazuh/
+
+%files
+/usr/local/bin/fibratus-rs
+/usr/local/lib/fibratus/fibratus-ebpf
+/etc/systemd/system/fibratus-rs.service
+/usr/local/bin/edr-tray
+/usr/local/share/fibratus-tray/icons/*.svg
+/etc/xdg/autostart/edr-tray.desktop
+/etc/polkit-1/rules.d/49-fibratus-edr-tray.rules
+/etc/fibratus-wazuh/*.conf
+
+%post
+systemctl daemon-reload >/dev/null 2>&1 || true
+systemctl enable fibratus-rs >/dev/null 2>&1 || true
+systemctl restart fibratus-rs >/dev/null 2>&1 || true
+EOF
+  rpmbuild --define "_topdir ${RPM_TOP}" -bb "${RPM_TOP}/SPECS/fibratus-edr-wazuh.spec" >/dev/null
+  RPM_BUILT="$(find "${RPM_TOP}/RPMS" -name '*.rpm' | head -n 1)"
+  if [ -n "${RPM_BUILT}" ]; then
+    cp "${RPM_BUILT}" "${DIST_DIR}/"
+    RPM_PKG="${DIST_DIR}/$(basename "${RPM_BUILT}")"
+  fi
+  rm -rf "${RPM_TOP}"
+fi
+
 # 6. Build Windows release zip bundle (Wazuh Agent + Fibratus + Windows Defender + Tray + Ruleset + Docs)
 WIN_BUNDLE_NAME="fibratus-wazuh-windows-x86_64-${VERSION}"
 WIN_STAGE="${DIST_DIR}/${WIN_BUNDLE_NAME}"
@@ -214,6 +269,9 @@ PY
   FILES=("${BUNDLE_NAME}.tar.gz" "${WIN_BUNDLE_NAME}.zip" "SBOM.cdx.json")
   if [ -f "$(basename "${DEB_PKG}")" ]; then
     FILES+=("$(basename "${DEB_PKG}")")
+  fi
+  if [ -n "${RPM_PKG}" ] && [ -f "$(basename "${RPM_PKG}")" ]; then
+    FILES+=("$(basename "${RPM_PKG}")")
   fi
   sha256sum "${FILES[@]}" > SHA256SUMS
 )

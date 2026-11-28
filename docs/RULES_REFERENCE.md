@@ -15,6 +15,8 @@ Rules live in [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-r
 | `100550` | 12 | Kernel module / driver load (`LoadModule` via `finit_module`/`init_module`) | T1547.006, T1014 |
 | `100551` | 10 | Linux persistence path access (`/etc/systemd/system`, `/etc/cron*`, `/etc/ld.so.preload`, `/etc/pam.d`) | T1547, T1053 |
 | `100552` | 12 | `Ptrace` process injection / debugging | T1055 |
+| `100553` | 10 | Executable image loaded from `/tmp/`, `/dev/shm/`, or `/var/tmp/` (`LoadImage`) | T1055.001 |
+| `100554` | 3 | DNS query (`DnsQuery`) telemetry | — |
 
 ## Testing Rules Locally
 
