@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified Wazuh + Fibratus + ClamAV system tray & pop-out status panel for Linux.
+Unified Wazuh + Fibratus + ClamAV system tray & borderless pop-out status panel for Linux.
 
 Tray Icon States:
   - Green check (ok):        All 3 services running
@@ -167,6 +167,25 @@ def build_service_logo_svg(unit: str, brand_hex: str, status_label: str) -> str:
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="32" height="32">{body}{strike}</svg>'
 
 
+def is_dark_theme_enabled() -> bool:
+    """Detects desktop dark mode preference via gsettings or GTK settings."""
+    try:
+        res = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+            capture_output=True,
+            text=True,
+            timeout=1,
+            check=False,
+        )
+        if "prefer-dark" in res.stdout:
+            return True
+        if "prefer-light" in res.stdout or "default" in res.stdout:
+            return False
+    except Exception:
+        pass
+    return True
+
+
 def run_tray() -> int:
     import os
     import gi
@@ -179,18 +198,42 @@ def run_tray() -> int:
     if not icons_dir.is_dir():
         icons_dir = Path("/usr/local/share/fibratus-tray/icons")
 
-    css = b"""
-    window.edr-panel { background-color: #18181b; color: #f4f4f5; }
-    .edr-card { background-color: #27272a; border-radius: 10px; padding: 10px 14px; border: 1px solid #3f3f46; }
-    .edr-title { font-weight: 700; font-size: 14px; color: #fafafa; }
-    .edr-sub { font-size: 12px; color: #a1a1aa; }
-    .edr-status-running { color: #22c55e; font-weight: 600; font-size: 12px; }
-    .edr-status-stopped { color: #eab308; font-weight: 600; font-size: 12px; }
-    .edr-status-error { color: #ef4444; font-weight: 600; font-size: 12px; }
-    .edr-status-disabled { color: #a1a1aa; font-weight: 600; font-size: 12px; }
-    button.edr-btn { background: #3f3f46; color: #fafafa; border: 1px solid #52525b; border-radius: 6px; padding: 4px 10px; font-size: 12px; }
-    button.edr-btn:hover { background: #52525b; }
-    """
+    dark = is_dark_theme_enabled()
+    if dark:
+        bg, fg, muted, border, btn_bg, btn_hover, btn_border = (
+            "#18181b", "#f4f4f5", "#a1a1aa", "#2e2e32", "#27272a", "#3f3f46", "#3f3f46"
+        )
+    else:
+        bg, fg, muted, border, btn_bg, btn_hover, btn_border = (
+            "#ffffff", "#18181b", "#71717a", "#e4e4e7", "#f4f4f5", "#e4e4e7", "#d4d4d8"
+        )
+
+    css = f"""
+    window.edr-panel {{
+        background-color: {bg};
+        color: {fg};
+        border: 1px solid {btn_border};
+    }}
+    .edr-divider {{ background-color: {border}; min-height: 1px; }}
+    .edr-title {{ font-weight: 700; font-size: 13px; color: {fg}; }}
+    .edr-sub {{ font-size: 11px; color: {muted}; }}
+    .edr-status-running {{ color: #16a34a; font-weight: 600; font-size: 12px; }}
+    .edr-status-stopped {{ color: #ca8a04; font-weight: 600; font-size: 12px; }}
+    .edr-status-error {{ color: #ef4444; font-weight: 600; font-size: 12px; }}
+    .edr-status-disabled {{ color: {muted}; font-weight: 600; font-size: 12px; }}
+    button.edr-btn {{
+        background: {btn_bg};
+        color: {fg};
+        border: 1px solid {btn_border};
+        border-radius: 6px;
+        padding: 4px 10px;
+        font-size: 12px;
+        box-shadow: none;
+    }}
+    button.edr-btn:hover {{ background: {btn_hover}; }}
+    button.edr-btn:disabled {{ opacity: 0.4; }}
+    """.encode("utf-8")
+
     provider = Gtk.CssProvider()
     provider.load_from_data(css)
     Gtk.StyleContext.add_provider_for_screen(
@@ -224,22 +267,44 @@ def run_tray() -> int:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    # Modern Pop-Out Status Panel Window
-    panel = Gtk.Window(title="Wazuh + Fibratus EDR")
+    # Borderless Pop-Out Status Panel (no mismatched titlebar, clean 1px dividers)
+    panel = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    panel.set_decorated(False)
+    panel.set_skip_taskbar_hint(True)
+    panel.set_keep_above(True)
+    panel.set_resizable(False)
     panel.get_style_context().add_class("edr-panel")
     panel.set_default_size(430, -1)
-    panel.set_resizable(False)
-    panel.set_position(Gtk.WindowPosition.CENTER)
     panel.connect("delete-event", lambda w, _e: (w.hide(), True)[1])
+    panel.connect("focus-out-event", lambda w, _e: (w.hide(), False)[1])
 
-    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    outer.set_margin_top(14)
-    outer.set_margin_bottom(14)
-    outer.set_margin_start(14)
-    outer.set_margin_end(14)
+    def show_panel_near_tray(*_args) -> None:
+        if panel.get_visible():
+            panel.hide()
+            return
+        display = Gdk.Display.get_default()
+        mon = display.get_primary_monitor() or display.get_monitor(0)
+        if mon:
+            wa = mon.get_workarea()
+            panel.move(wa.x + wa.width - 446, wa.y + 8)
+        panel.show_all()
+        panel.present()
+
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
     panel.add(outer)
 
+    def add_divider() -> None:
+        sep = Gtk.Box()
+        sep.get_style_context().add_class("edr-divider")
+        outer.pack_start(sep, False, False, 0)
+
+    # Header
     header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    header_box.set_margin_top(12)
+    header_box.set_margin_bottom(12)
+    header_box.set_margin_start(14)
+    header_box.set_margin_end(14)
+
     header_labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
     panel_agent_lbl = Gtk.Label(label="Agent Status: Checking...")
     panel_agent_lbl.set_xalign(0)
@@ -263,11 +328,15 @@ def run_tray() -> int:
 
     panel_rows = {}
     for unit, label, subtitle, brand_hex in services:
-        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        card.get_style_context().add_class("edr-card")
+        add_divider()
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.set_margin_top(10)
+        row.set_margin_bottom(10)
+        row.set_margin_start(14)
+        row.set_margin_end(14)
 
         img = Gtk.Image.new_from_pixbuf(svg_to_pixbuf(build_service_logo_svg(unit, brand_hex, "Stopped")))
-        card.pack_start(img, False, False, 0)
+        row.pack_start(img, False, False, 0)
 
         info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         top_line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -283,7 +352,7 @@ def run_tray() -> int:
         sub_lbl.get_style_context().add_class("edr-sub")
         info_box.pack_start(top_line, False, False, 0)
         info_box.pack_start(sub_lbl, False, False, 0)
-        card.pack_start(info_box, True, True, 0)
+        row.pack_start(info_box, True, True, 0)
 
         btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         b_start = Gtk.Button(label="Start")
@@ -297,57 +366,47 @@ def run_tray() -> int:
         btn_box.pack_start(b_start, False, False, 0)
         btn_box.pack_start(b_stop, False, False, 0)
         btn_box.pack_start(b_restart, False, False, 0)
-        card.pack_end(btn_box, False, False, 0)
+        row.pack_end(btn_box, False, False, 0)
 
-        outer.pack_start(card, False, False, 0)
+        outer.pack_start(row, False, False, 0)
         panel_rows[unit] = (img, status_lbl, b_start, b_stop, brand_hex)
 
-    # Compact Tray Menu
+    add_divider()
+    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    footer.set_margin_top(8)
+    footer.set_margin_bottom(10)
+    footer.set_margin_start(14)
+    footer.set_margin_end(14)
+    foot_lbl = Gtk.Label(label="Auto-refreshes every 5s")
+    foot_lbl.get_style_context().add_class("edr-sub")
+    btn_close = Gtk.Button(label="Close")
+    btn_quit = Gtk.Button(label="Quit Tray")
+    btn_close.get_style_context().add_class("edr-btn")
+    btn_quit.get_style_context().add_class("edr-btn")
+    btn_close.connect("clicked", lambda *_: panel.hide())
+    btn_quit.connect("clicked", lambda *_: Gtk.main_quit())
+    footer.pack_start(foot_lbl, True, True, 0)
+    footer.pack_end(btn_quit, False, False, 0)
+    footer.pack_end(btn_close, False, False, 0)
+    foot_lbl.set_xalign(0)
+    outer.pack_start(footer, False, False, 0)
+
+    # Minimal Tray Menu (pops out Status Panel directly)
     menu = Gtk.Menu()
+    open_panel_item = Gtk.MenuItem(label="Open Status Panel")
+    open_panel_item.connect("activate", show_panel_near_tray)
     agent_item = Gtk.MenuItem(label="Agent Status: Checking...")
     agent_item.set_sensitive(False)
-    open_panel_item = Gtk.MenuItem(label="Open Status Panel...")
-    open_panel_item.connect("activate", lambda *_: (panel.show_all(), panel.present()))
-
-    menu.append(agent_item)
-    menu.append(open_panel_item)
-    menu.append(Gtk.SeparatorMenuItem())
-
-    service_items = {}
-    service_controls = {}
-    for unit, label, _sub, _hex in services:
-        item = Gtk.MenuItem(label=f"○ {label} — Checking")
-        sub = Gtk.Menu()
-        start_mi = Gtk.MenuItem(label=f"Start {label}")
-        stop_mi = Gtk.MenuItem(label=f"Stop {label}")
-        restart_mi = Gtk.MenuItem(label=f"Restart {label}")
-        start_mi.connect("activate", lambda _w, u=unit: run_service_action("start", [u]))
-        stop_mi.connect("activate", lambda _w, u=unit: run_service_action("stop", [u]))
-        restart_mi.connect("activate", lambda _w, u=unit: run_service_action("restart", [u]))
-        sub.append(start_mi)
-        sub.append(stop_mi)
-        sub.append(restart_mi)
-        item.set_submenu(sub)
-        menu.append(item)
-        service_items[unit] = item
-        service_controls[unit] = (start_mi, stop_mi)
-
-    menu.append(Gtk.SeparatorMenuItem())
-    start_all_item = Gtk.MenuItem(label="Start All Services")
-    stop_all_item = Gtk.MenuItem(label="Stop All Services")
-    refresh_item = Gtk.MenuItem(label="Refresh Status")
     quit_item = Gtk.MenuItem(label="Quit Tray")
+    quit_item.connect("activate", lambda *_: Gtk.main_quit())
 
-    start_all_item.connect("activate", lambda *_: run_service_action("start", all_units))
-    stop_all_item.connect("activate", lambda *_: run_service_action("stop", all_units))
-
-    menu.append(start_all_item)
-    menu.append(stop_all_item)
+    menu.append(open_panel_item)
+    menu.append(agent_item)
     menu.append(Gtk.SeparatorMenuItem())
-    menu.append(refresh_item)
     menu.append(quit_item)
     menu.show_all()
     indicator.set_menu(menu)
+    indicator.set_secondary_activate_target(open_panel_item)
 
     def update_status(*_args) -> bool:
         states: List[ServiceState] = []
@@ -357,13 +416,6 @@ def run_tray() -> int:
             states.append(st)
             h_label = human_status_label(st)
 
-            # Update tray menu
-            service_items[unit].set_label(format_service_line(st))
-            start_mi, stop_mi = service_controls[unit]
-            start_mi.set_sensitive(not st.is_running)
-            stop_mi.set_sensitive(st.is_running)
-
-            # Update pop-out panel card & service SVG logo
             img, status_lbl, b_start, b_stop, brand_hex = panel_rows[unit]
             img.set_from_pixbuf(svg_to_pixbuf(build_service_logo_svg(unit, brand_hex, h_label)))
             status_lbl.set_text(h_label)
@@ -385,9 +437,6 @@ def run_tray() -> int:
         )
         indicator.set_icon_full(f"edr-status-{icon_key}", f"EDR Status: {icon_key}")
         return True
-
-    refresh_item.connect("activate", update_status)
-    quit_item.connect("activate", lambda *_: Gtk.main_quit())
 
     update_status()
     GLib.timeout_add_seconds(5, update_status)

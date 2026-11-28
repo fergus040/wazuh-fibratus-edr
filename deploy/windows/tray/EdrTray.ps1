@@ -1,22 +1,51 @@
-﻿<#
+<#
 .SYNOPSIS
-    Unified Wazuh + Fibratus + Windows Defender System Tray & Pop-out Status Panel.
+    Unified Wazuh + Fibratus + Windows Defender System Tray & Borderless Pop-out Status Panel.
 .DESCRIPTION
-    Monitors and controls WazuhSvc, Fibratus, and WinDefend services using built-in
-    .NET System.Windows.Forms.
+    Left-clicking the taskbar icon pops out the borderless, OS-themed Status Panel
+    anchored above the taskbar (auto-hides on focus loss).
     - Taskbar icon: Green check (3/3), Yellow caution (1-2/3), Red exclamation (0/3), Gray disabled.
-    - Status Panel (double-click tray or click 'Open Status Panel...'):
-      Colored service logos when Running, greyed out when Stopped, greyed out with
+    - Service logos: Colored when Running, greyed out when Stopped, greyed out with
       a strikethrough on the icon when Disabled (plain 'Disabled' text).
 #>
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $Services = @(
-    @{ Name = "WazuhSvc";  Label = "Wazuh Agent";      Sub = "SIEM & Log Collector";   Color = [System.Drawing.Color]::FromArgb(0, 169, 224) },
-    @{ Name = "Fibratus";  Label = "Fibratus EDR";     Sub = "ETW Kernel Telemetry";   Color = [System.Drawing.Color]::FromArgb(139, 92, 246) },
-    @{ Name = "WinDefend"; Label = "Windows Defender"; Sub = "Antivirus Engine";       Color = [System.Drawing.Color]::FromArgb(16, 185, 129) }
+    @{ Name = "WazuhSvc";  Label = "Wazuh Agent";      Sub = "SIEM & Log Collector"; Color = [System.Drawing.Color]::FromArgb(0, 169, 224) },
+    @{ Name = "Fibratus";  Label = "Fibratus EDR";     Sub = "ETW Kernel Telemetry"; Color = [System.Drawing.Color]::FromArgb(139, 92, 246) },
+    @{ Name = "WinDefend"; Label = "Windows Defender"; Sub = "Antivirus Engine";     Color = [System.Drawing.Color]::FromArgb(16, 185, 129) }
 )
+
+function Test-DarkTheme {
+    try {
+        $val = (Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Name "AppsUseLightTheme" -ErrorAction Stop).AppsUseLightTheme
+        return ($val -eq 0)
+    } catch {
+        return $true
+    }
+}
+
+$IsDark = Test-DarkTheme
+if ($IsDark) {
+    $Theme = @{
+        Bg = [System.Drawing.Color]::FromArgb(24, 24, 27)
+        Fg = [System.Drawing.Color]::FromArgb(244, 244, 245)
+        Muted = [System.Drawing.Color]::FromArgb(161, 161, 170)
+        Divider = [System.Drawing.Color]::FromArgb(46, 46, 50)
+        BtnBg = [System.Drawing.Color]::FromArgb(39, 39, 42)
+        BtnBorder = [System.Drawing.Color]::FromArgb(63, 63, 70)
+    }
+} else {
+    $Theme = @{
+        Bg = [System.Drawing.Color]::FromArgb(255, 255, 255)
+        Fg = [System.Drawing.Color]::FromArgb(24, 24, 27)
+        Muted = [System.Drawing.Color]::FromArgb(113, 113, 122)
+        Divider = [System.Drawing.Color]::FromArgb(228, 228, 231)
+        BtnBg = [System.Drawing.Color]::FromArgb(244, 244, 245)
+        BtnBorder = [System.Drawing.Color]::FromArgb(212, 212, 216)
+    }
+}
 
 function New-StatusIcon {
     param([string]$Kind)
@@ -79,33 +108,14 @@ function New-ServiceLogoBitmap {
     $isDisabled = ($HumanState -eq "Disabled")
     $fillColor = if ($isRunning) { $BrandColor } else { [System.Drawing.Color]::FromArgb(145, 107, 114, 128) }
     $brush = New-Object System.Drawing.SolidBrush $fillColor
+    $g.FillEllipse($brush, 2, 2, 28, 28)
 
-    switch ($SvcName) {
-        "WazuhSvc" {
-            $g.FillEllipse($brush, 2, 2, 28, 28)
-            $font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
-            $sf = New-Object System.Drawing.StringFormat
-            $sf.Alignment = [System.Drawing.StringAlignment]::Center
-            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-            $g.DrawString("W", $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 2, 2, 28, 28), $sf)
-        }
-        "Fibratus" {
-            $g.FillEllipse($brush, 2, 2, 28, 28)
-            $font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
-            $sf = New-Object System.Drawing.StringFormat
-            $sf.Alignment = [System.Drawing.StringAlignment]::Center
-            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-            $g.DrawString("F", $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 2, 2, 28, 28), $sf)
-        }
-        default {
-            $g.FillEllipse($brush, 2, 2, 28, 28)
-            $font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
-            $sf = New-Object System.Drawing.StringFormat
-            $sf.Alignment = [System.Drawing.StringAlignment]::Center
-            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-            $g.DrawString("D", $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 2, 2, 28, 28), $sf)
-        }
-    }
+    $letter = switch ($SvcName) { "WazuhSvc" { "W" } "Fibratus" { "F" } default { "D" } }
+    $font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.Alignment = [System.Drawing.StringAlignment]::Center
+    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+    $g.DrawString($letter, $font, [System.Drawing.Brushes]::White, (New-Object System.Drawing.RectangleF 2, 2, 28, 28), $sf)
 
     if ($isDisabled) {
         $strikePen = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(239, 68, 68)), 3.0
@@ -140,178 +150,156 @@ function Invoke-ServiceControl {
     }) -join "; "
 
     try {
-        if ($isAdmin) {
-            Invoke-Expression $cmds
-        } else {
-            Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$cmds`""
-        }
+        if ($isAdmin) { Invoke-Expression $cmds }
+        else { Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList "-NoProfile -ExecutionPolicy Bypass -Command `"$cmds`"" }
     } catch {
         $NotifyIcon.ShowBalloonTip(3000, "Wazuh + Fibratus EDR", "Action '$Action' failed or was cancelled.", [System.Windows.Forms.ToolTipIcon]::Warning)
     }
     Update-TrayStatus
 }
 
-# Modern Pop-out Status Panel Form
+# Borderless Pop-Out Status Panel
 $Form = New-Object System.Windows.Forms.Form
-$Form.Text = "Wazuh + Fibratus EDR"
-$Form.Size = New-Object System.Drawing.Size(450, 290)
-$Form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
-$Form.MaximizeBox = $false
-$Form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-$Form.BackColor = [System.Drawing.Color]::FromArgb(24, 24, 27)
-$Form.ForeColor = [System.Drawing.Color]::FromArgb(244, 244, 245)
-$Form.Add_FormClosing({
+$Form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
+$Form.ShowInTaskbar = $false
+$Form.TopMost = $true
+$Form.Size = New-Object System.Drawing.Size(432, 266)
+$Form.BackColor = $Theme.Bg
+$Form.ForeColor = $Theme.Fg
+$Form.Add_Deactivate({ $Form.Hide() })
+$Form.Add_Paint({
     param($s, $e)
-    if ($e.CloseReason -eq [System.Windows.Forms.CloseReason]::UserClosing) {
-        $e.Cancel = $true
-        $Form.Hide()
-    }
+    $pen = New-Object System.Drawing.Pen $Theme.BtnBorder, 1
+    $e.Graphics.DrawRectangle($pen, 0, 0, $Form.Width - 1, $Form.Height - 1)
 })
 
+function Show-PopOutPanel {
+    if ($Form.Visible) { $Form.Hide(); return }
+    $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $Form.Location = New-Object System.Drawing.Point(($wa.Right - $Form.Width - 12), ($wa.Bottom - $Form.Height - 12))
+    $Form.Show()
+    $Form.Activate()
+}
+
+function Add-Divider {
+    param([int]$YPos)
+    $div = New-Object System.Windows.Forms.Panel
+    $div.Location = New-Object System.Drawing.Point(1, $YPos)
+    $div.Size = New-Object System.Drawing.Size(($Form.Width - 2), 1)
+    $div.BackColor = $Theme.Divider
+    $Form.Controls.Add($div)
+}
+
+function New-FlatBtn {
+    param([string]$Text, [int]$X, [int]$Y, [int]$W)
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $Text
+    $b.Location = New-Object System.Drawing.Point($X, $Y)
+    $b.Size = New-Object System.Drawing.Size($W, 26)
+    $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
+    $b.FlatAppearance.BorderColor = $Theme.BtnBorder
+    $b.FlatAppearance.BorderSize = 1
+    $b.BackColor = $Theme.BtnBg
+    $b.ForeColor = $Theme.Fg
+    $b.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    return $b
+}
+
 $HeaderTitle = New-Object System.Windows.Forms.Label
-$HeaderTitle.Location = New-Object System.Drawing.Point(16, 14)
-$HeaderTitle.Size = New-Object System.Drawing.Size(230, 20)
-$HeaderTitle.Font = New-Object System.Drawing.Font("Segoe UI", 10.5, [System.Drawing.FontStyle]::Bold)
+$HeaderTitle.Location = New-Object System.Drawing.Point(14, 12)
+$HeaderTitle.Size = New-Object System.Drawing.Size(230, 18)
+$HeaderTitle.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
 $Form.Controls.Add($HeaderTitle)
 
 $HeaderSub = New-Object System.Windows.Forms.Label
-$HeaderSub.Location = New-Object System.Drawing.Point(16, 35)
-$HeaderSub.Size = New-Object System.Drawing.Size(230, 18)
-$HeaderSub.ForeColor = [System.Drawing.Color]::FromArgb(161, 161, 170)
-$HeaderSub.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+$HeaderSub.Location = New-Object System.Drawing.Point(14, 31)
+$HeaderSub.Size = New-Object System.Drawing.Size(230, 16)
+$HeaderSub.ForeColor = $Theme.Muted
+$HeaderSub.Font = New-Object System.Drawing.Font("Segoe UI", 8)
 $Form.Controls.Add($HeaderSub)
 
-$BtnStartAll = New-Object System.Windows.Forms.Button
-$BtnStartAll.Text = "Start All"
-$BtnStartAll.Location = New-Object System.Drawing.Point(268, 18)
-$BtnStartAll.Size = New-Object System.Drawing.Size(74, 26)
-$BtnStartAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$BtnStartAll.BackColor = [System.Drawing.Color]::FromArgb(63, 63, 70)
+$BtnStartAll = New-FlatBtn "Start All" 262 15 74
+$BtnStopAll = New-FlatBtn "Stop All" 342 15 74
 $BtnStartAll.Add_Click({ Invoke-ServiceControl -Action "start" -Names ($Services | ForEach-Object { $_.Name }) })
-$Form.Controls.Add($BtnStartAll)
-
-$BtnStopAll = New-Object System.Windows.Forms.Button
-$BtnStopAll.Text = "Stop All"
-$BtnStopAll.Location = New-Object System.Drawing.Point(348, 18)
-$BtnStopAll.Size = New-Object System.Drawing.Size(74, 26)
-$BtnStopAll.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-$BtnStopAll.BackColor = [System.Drawing.Color]::FromArgb(63, 63, 70)
 $BtnStopAll.Add_Click({ Invoke-ServiceControl -Action "stop" -Names ($Services | ForEach-Object { $_.Name }) })
+$Form.Controls.Add($BtnStartAll)
 $Form.Controls.Add($BtnStopAll)
 
 $PanelRows = @{}
-$y = 66
+$y = 56
 foreach ($svc in $Services) {
-    $card = New-Object System.Windows.Forms.Panel
-    $card.Location = New-Object System.Drawing.Point(16, $y)
-    $card.Size = New-Object System.Drawing.Size(406, 56)
-    $card.BackColor = [System.Drawing.Color]::FromArgb(39, 39, 42)
-
+    Add-Divider $y
     $pic = New-Object System.Windows.Forms.PictureBox
-    $pic.Location = New-Object System.Drawing.Point(12, 12)
+    $pic.Location = New-Object System.Drawing.Point(14, ($y + 12))
     $pic.Size = New-Object System.Drawing.Size(32, 32)
-    $card.Controls.Add($pic)
+    $Form.Controls.Add($pic)
 
     $lblName = New-Object System.Windows.Forms.Label
     $lblName.Text = $svc.Label
-    $lblName.Location = New-Object System.Drawing.Point(54, 10)
-    $lblName.Size = New-Object System.Drawing.Size(115, 18)
+    $lblName.Location = New-Object System.Drawing.Point(56, ($y + 10))
+    $lblName.Size = New-Object System.Drawing.Size(112, 18)
     $lblName.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
-    $card.Controls.Add($lblName)
+    $Form.Controls.Add($lblName)
 
     $lblState = New-Object System.Windows.Forms.Label
-    $lblState.Location = New-Object System.Drawing.Point(170, 10)
-    $lblState.Size = New-Object System.Drawing.Size(70, 18)
+    $lblState.Location = New-Object System.Drawing.Point(170, ($y + 11))
+    $lblState.Size = New-Object System.Drawing.Size(68, 16)
     $lblState.Font = New-Object System.Drawing.Font("Segoe UI", 8.5, [System.Drawing.FontStyle]::Bold)
-    $card.Controls.Add($lblState)
+    $Form.Controls.Add($lblState)
 
     $lblSub = New-Object System.Windows.Forms.Label
     $lblSub.Text = $svc.Sub
-    $lblSub.Location = New-Object System.Drawing.Point(54, 30)
-    $lblSub.Size = New-Object System.Drawing.Size(180, 16)
-    $lblSub.ForeColor = [System.Drawing.Color]::FromArgb(161, 161, 170)
+    $lblSub.Location = New-Object System.Drawing.Point(56, ($y + 29))
+    $lblSub.Size = New-Object System.Drawing.Size(176, 16)
+    $lblSub.ForeColor = $Theme.Muted
     $lblSub.Font = New-Object System.Drawing.Font("Segoe UI", 8)
-    $card.Controls.Add($lblSub)
+    $Form.Controls.Add($lblSub)
 
     $svcName = $svc.Name
-    $bStart = New-Object System.Windows.Forms.Button
-    $bStart.Text = "Start"
-    $bStart.Location = New-Object System.Drawing.Point(242, 15)
-    $bStart.Size = New-Object System.Drawing.Size(48, 26)
-    $bStart.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $bStart.BackColor = [System.Drawing.Color]::FromArgb(63, 63, 70)
+    $bStart = New-FlatBtn "Start" 244 ($y + 15) 50
+    $bStop = New-FlatBtn "Stop" 298 ($y + 15) 50
+    $bRestart = New-FlatBtn "Restart" 352 ($y + 15) 64
     $bStart.Add_Click({ Invoke-ServiceControl -Action "start" -Names @($using:svcName) }.GetNewClosure())
-    $card.Controls.Add($bStart)
-
-    $bStop = New-Object System.Windows.Forms.Button
-    $bStop.Text = "Stop"
-    $bStop.Location = New-Object System.Drawing.Point(294, 15)
-    $bStop.Size = New-Object System.Drawing.Size(48, 26)
-    $bStop.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $bStop.BackColor = [System.Drawing.Color]::FromArgb(63, 63, 70)
     $bStop.Add_Click({ Invoke-ServiceControl -Action "stop" -Names @($using:svcName) }.GetNewClosure())
-    $card.Controls.Add($bStop)
-
-    $bRestart = New-Object System.Windows.Forms.Button
-    $bRestart.Text = "Restart"
-    $bRestart.Location = New-Object System.Drawing.Point(346, 15)
-    $bRestart.Size = New-Object System.Drawing.Size(52, 26)
-    $bRestart.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-    $bRestart.BackColor = [System.Drawing.Color]::FromArgb(63, 63, 70)
     $bRestart.Add_Click({ Invoke-ServiceControl -Action "restart" -Names @($using:svcName) }.GetNewClosure())
-    $card.Controls.Add($bRestart)
+    $Form.Controls.Add($bStart)
+    $Form.Controls.Add($bStop)
+    $Form.Controls.Add($bRestart)
 
-    $Form.Controls.Add($card)
     $PanelRows[$svc.Name] = @{ Pic = $pic; State = $lblState; Start = $bStart; Stop = $bStop; Color = $svc.Color }
-    $y += 64
+    $y += 56
 }
 
-# Context Menu
+Add-Divider $y
+$FootLbl = New-Object System.Windows.Forms.Label
+$FootLbl.Text = "Auto-refreshes every 5s"
+$FootLbl.Location = New-Object System.Drawing.Point(14, ($y + 14))
+$FootLbl.Size = New-Object System.Drawing.Size(180, 16)
+$FootLbl.ForeColor = $Theme.Muted
+$FootLbl.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+$Form.Controls.Add($FootLbl)
+
+$BtnQuit = New-FlatBtn "Quit Tray" 342 ($y + 9) 74
+$BtnQuit.Add_Click({ $NotifyIcon.Visible = $false; [System.Windows.Forms.Application]::Exit() })
+$Form.Controls.Add($BtnQuit)
+
+# Minimal Right-Click Menu (Left-Click pops out Status Panel directly)
 $Menu = New-Object System.Windows.Forms.ContextMenuStrip
+$OpenItem = New-Object System.Windows.Forms.ToolStripMenuItem "Open Status Panel"
+$OpenItem.Add_Click({ Show-PopOutPanel })
 $AgentStatusItem = New-Object System.Windows.Forms.ToolStripMenuItem "Agent Status: Checking..."
 $AgentStatusItem.Enabled = $false
-$OpenPanelItem = New-Object System.Windows.Forms.ToolStripMenuItem "Open Status Panel..."
-$OpenPanelItem.Add_Click({ $Form.Show(); $Form.Activate() })
+$QuitMenuItem = New-Object System.Windows.Forms.ToolStripMenuItem "Quit Tray"
+$QuitMenuItem.Add_Click({ $NotifyIcon.Visible = $false; [System.Windows.Forms.Application]::Exit() })
+$Menu.Items.Add($OpenItem) | Out-Null
 $Menu.Items.Add($AgentStatusItem) | Out-Null
-$Menu.Items.Add($OpenPanelItem) | Out-Null
 $Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
-
-$ServiceMenuItems = @{}
-$ServiceControls = @{}
-foreach ($svc in $Services) {
-    $mi = New-Object System.Windows.Forms.ToolStripMenuItem "$($svc.Label) — Checking"
-    $startSub = New-Object System.Windows.Forms.ToolStripMenuItem "Start $($svc.Label)"
-    $stopSub = New-Object System.Windows.Forms.ToolStripMenuItem "Stop $($svc.Label)"
-    $restartSub = New-Object System.Windows.Forms.ToolStripMenuItem "Restart $($svc.Label)"
-
-    $svcName = $svc.Name
-    $startSub.Add_Click({ Invoke-ServiceControl -Action "start" -Names @($using:svcName) }.GetNewClosure())
-    $stopSub.Add_Click({ Invoke-ServiceControl -Action "stop" -Names @($using:svcName) }.GetNewClosure())
-    $restartSub.Add_Click({ Invoke-ServiceControl -Action "restart" -Names @($using:svcName) }.GetNewClosure())
-
-    $mi.DropDownItems.Add($startSub) | Out-Null
-    $mi.DropDownItems.Add($stopSub) | Out-Null
-    $mi.DropDownItems.Add($restartSub) | Out-Null
-    $Menu.Items.Add($mi) | Out-Null
-    $ServiceMenuItems[$svc.Name] = $mi
-    $ServiceControls[$svc.Name] = @($startSub, $stopSub)
-}
-
-$Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
-$StartAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Start All Services"
-$StopAllItem = New-Object System.Windows.Forms.ToolStripMenuItem "Stop All Services"
-$StartAllItem.Add_Click({ Invoke-ServiceControl -Action "start" -Names ($Services | ForEach-Object { $_.Name }) })
-$StopAllItem.Add_Click({ Invoke-ServiceControl -Action "stop" -Names ($Services | ForEach-Object { $_.Name }) })
-$Menu.Items.Add($StartAllItem) | Out-Null
-$Menu.Items.Add($StopAllItem) | Out-Null
-
-$Menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
-$RefreshItem = New-Object System.Windows.Forms.ToolStripMenuItem "Refresh Status"
-$QuitItem = New-Object System.Windows.Forms.ToolStripMenuItem "Quit Tray"
-$Menu.Items.Add($RefreshItem) | Out-Null
-$Menu.Items.Add($QuitItem) | Out-Null
+$Menu.Items.Add($QuitMenuItem) | Out-Null
 $NotifyIcon.ContextMenuStrip = $Menu
-$NotifyIcon.Add_DoubleClick({ $Form.Show(); $Form.Activate() })
+$NotifyIcon.Add_MouseClick({
+    param($s, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) { Show-PopOutPanel }
+})
 
 function Update-TrayStatus {
     $running = 0
@@ -319,7 +307,6 @@ function Update-TrayStatus {
 
     foreach ($svc in $Services) {
         $s = Get-Service -Name $svc.Name -ErrorAction SilentlyContinue
-        $startSub, $stopSub = $ServiceControls[$svc.Name]
         $row = $PanelRows[$svc.Name]
 
         if ($null -eq $s) {
@@ -334,17 +321,12 @@ function Update-TrayStatus {
             else { $human = "Stopped" }
         }
 
-        $glyph = if ($isRunning) { [char]0x25CF } else { [char]0x25CB }
-        $ServiceMenuItems[$svc.Name].Text = "$glyph $($svc.Label) — $human"
-        $startSub.Enabled = -not $isRunning
-        $stopSub.Enabled = $isRunning
-
         $row.Pic.Image = New-ServiceLogoBitmap -SvcName $svc.Name -BrandColor $row.Color -HumanState $human
         $row.State.Text = $human
         $row.State.ForeColor = switch ($human) {
-            "Running" { [System.Drawing.Color]::FromArgb(34, 197, 94) }
-            "Stopped" { [System.Drawing.Color]::FromArgb(234, 179, 8) }
-            default   { [System.Drawing.Color]::FromArgb(161, 161, 170) }
+            "Running" { [System.Drawing.Color]::FromArgb(22, 163, 74) }
+            "Stopped" { [System.Drawing.Color]::FromArgb(202, 138, 4) }
+            default   { $Theme.Muted }
         }
         $row.Start.Enabled = -not $isRunning
         $row.Stop.Enabled = $isRunning
@@ -372,12 +354,6 @@ function Update-TrayStatus {
         $NotifyIcon.Icon = $Icons["error"]
     }
 }
-
-$RefreshItem.Add_Click({ Update-TrayStatus })
-$QuitItem.Add_Click({
-    $NotifyIcon.Visible = $false
-    [System.Windows.Forms.Application]::Exit()
-})
 
 $Timer = New-Object System.Windows.Forms.Timer
 $Timer.Interval = 5000
