@@ -102,8 +102,12 @@ Write-Host "[3/5] Configuring Fibratus JSON output and Windows Defender eventcha
 $FibratusLogDir = "C:\ProgramData\Fibratus\Logs"
 New-Item -ItemType Directory -Force -Path $FibratusLogDir | Out-Null
 $EventsJson = Join-Path $FibratusLogDir "events.json"
+$AlertsJson = Join-Path $FibratusLogDir "alerts.json"
 if (-not (Test-Path $EventsJson)) {
     New-Item -ItemType File -Force -Path $EventsJson | Out-Null
+}
+if (-not (Test-Path $AlertsJson)) {
+    New-Item -ItemType File -Force -Path $AlertsJson | Out-Null
 }
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -121,6 +125,12 @@ if ($ConfContent -notmatch [regex]::Escape($EventsJson)) {
     $ConfContent = $ConfContent -replace "</ossec_config>", "`r`n$Snippet`r`n</ossec_config>"
     $OssecChanged = $true
     Write-Host "  Added Fibratus localfile to ossec.conf"
+}
+if ($ConfContent -notmatch [regex]::Escape($AlertsJson)) {
+    $AlertSnippet = Get-Content -Path (Join-Path $ScriptDir "ossec-fibratus-alerts-localfile.conf") -Raw
+    $ConfContent = $ConfContent -replace "</ossec_config>", "`r`n$AlertSnippet`r`n</ossec_config>"
+    $OssecChanged = $true
+    Write-Host "  Added native Fibratus alerts localfile to ossec.conf"
 }
 if ($ConfContent -notmatch "Microsoft-Windows-Windows Defender/Operational") {
     $DefSnippet = Get-Content -Path (Join-Path $ScriptDir "ossec-defender-localfile.conf") -Raw

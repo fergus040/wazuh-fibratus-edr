@@ -17,6 +17,11 @@ Rules live in [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-r
 | `100552` | 12 | `Ptrace` process injection / debugging | T1055 |
 | `100553` | 10 | Executable image loaded from `/tmp/`, `/dev/shm/`, or `/var/tmp/` (`LoadImage`) | T1055.001 |
 | `100554` | 3 | DNS query (`DnsQuery`) telemetry | — |
+| `100560` | 3 | Native Windows Fibratus alert base rule (`edr.engine == fibratus-win-alert`) | — |
+| `100561` | 6 | Native Windows Fibratus low/medium severity alert | — |
+| `100562` | 10 | Native Windows Fibratus high severity alert | — |
+| `100563` | 13 | Native Windows Fibratus critical alert (including callstack detections) | — |
+| `100564` | 12 | Native Windows Fibratus YARA memory/binary detection | T1055 |
 
 ## Testing Rules Locally
 

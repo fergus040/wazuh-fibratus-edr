@@ -223,6 +223,7 @@ cp "${REPO_ROOT}/deploy/windows/Uninstall-CombinedWazuhFibratus.ps1" "${WIN_STAG
 cp "${REPO_ROOT}/deploy/windows/fibratus.yml" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/fibratus-containment.yml" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/ossec-fibratus-localfile.conf" "${WIN_STAGE}/"
+cp "${REPO_ROOT}/deploy/windows/ossec-fibratus-alerts-localfile.conf" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/ossec-defender-localfile.conf" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/tray/EdrTray.ps1" "${WIN_STAGE}/tray/"
 cp "${REPO_ROOT}/LICENSE" "${WIN_STAGE}/"

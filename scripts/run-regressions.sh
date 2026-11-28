@@ -59,6 +59,7 @@ python3 -m unittest "${REPO_ROOT}/deploy/linux/active-response/test_fibratus_con
 echo "=== [4/4] Checking live Wazuh Manager logtest (optional) ==="
 if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -q '^wazuh-lab-manager$'; then
   docker exec -i wazuh-lab-manager /var/ossec/bin/wazuh-logtest < "${REPO_ROOT}/wazuh-rules/tests/sample_events.ndjson" || true
+  docker exec -i wazuh-lab-manager /var/ossec/bin/wazuh-logtest < "${REPO_ROOT}/wazuh-rules/tests/sample_native_alerts.ndjson" || true
 else
   echo "  SKIP: wazuh-lab-manager container is not running."
 fi

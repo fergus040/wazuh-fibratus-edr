@@ -154,4 +154,43 @@
     <group>network_activity,dns,</group>
   </rule>
 
+  <!-- Native Windows Fibratus behavioral / YARA / callstack alerts (alerts.json) -->
+  <rule id="100560" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="edr.engine">^fibratus-win-alert$</field>
+    <description>Fibratus Native Alert: $(title)</description>
+    <group>fibratus_native,</group>
+  </rule>
+
+  <rule id="100561" level="6">
+    <if_sid>100560</if_sid>
+    <field name="severity" type="pcre2">(?i)^(low|medium)$</field>
+    <description>Fibratus Native Alert ($(severity)): $(title)</description>
+    <group>fibratus_native,</group>
+  </rule>
+
+  <rule id="100562" level="10">
+    <if_sid>100560</if_sid>
+    <field name="severity" type="pcre2">(?i)^high$</field>
+    <description>Fibratus Native High-Severity Alert: $(title)</description>
+    <group>fibratus_native,attack,</group>
+  </rule>
+
+  <rule id="100563" level="13">
+    <if_sid>100560</if_sid>
+    <field name="severity" type="pcre2">(?i)^critical$</field>
+    <description>Fibratus Native Critical Alert: $(title)</description>
+    <group>fibratus_native,attack,critical,</group>
+  </rule>
+
+  <rule id="100564" level="12">
+    <if_sid>100560</if_sid>
+    <field name="tags" type="pcre2">(?i)yara</field>
+    <description>Fibratus Native YARA Memory/Binary Detection: $(title)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+    <group>fibratus_native,yara,malware,</group>
+  </rule>
+
 </group>

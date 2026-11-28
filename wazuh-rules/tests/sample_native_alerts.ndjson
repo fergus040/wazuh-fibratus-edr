@@ -1,0 +1,2 @@
+{"edr":{"engine":"fibratus-win-alert"},"title":"Unbacked executable memory allocation (callstack)","severity":"critical","tags":["T1055","callstack"],"text":"Detected shellcode execution from unbacked memory in notepad.exe"}
+{"edr":{"engine":"fibratus-win-alert"},"title":"CobaltStrike Beacon YARA match in memory","severity":"high","tags":["yara","malware"],"text":"YARA rule CobaltStrike_Beacon matched in process memory"}
