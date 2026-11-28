@@ -56,8 +56,31 @@ class TestEdrTrayStatus(unittest.TestCase):
     def test_service_line_formatting(self):
         st = ServiceState("fibratus-rs", "Fibratus EDR", "active", "enabled")
         self.assertEqual(
-            edr_tray.format_service_line(st), "● Fibratus EDR: active (enabled)"
+            edr_tray.format_service_line(st), "● Fibratus EDR — Running"
         )
+        st_stopped = ServiceState("clamav-daemon", "ClamAV Scanner", "inactive", "enabled")
+        self.assertEqual(
+            edr_tray.format_service_line(st_stopped), "○ ClamAV Scanner — Stopped"
+        )
+        st_disabled = ServiceState("clamav-daemon", "ClamAV Scanner", "inactive", "disabled")
+        self.assertEqual(
+            edr_tray.format_service_line(st_disabled), "○ ClamAV Scanner — Disabled"
+        )
+        st_err = ServiceState("fibratus-rs", "Fibratus EDR", "failed", "enabled")
+        self.assertEqual(edr_tray.human_status_label(st_err), "Error")
+
+    def test_service_logo_svg_states(self):
+        svg_run = edr_tray.build_service_logo_svg("wazuh-agent", "#00a9e0", "Running")
+        self.assertIn("#00a9e0", svg_run)
+        self.assertNotIn("<line ", svg_run)
+
+        svg_stop = edr_tray.build_service_logo_svg("wazuh-agent", "#00a9e0", "Stopped")
+        self.assertIn("#6b7280", svg_stop)
+        self.assertNotIn("<line ", svg_stop)
+
+        svg_dis = edr_tray.build_service_logo_svg("wazuh-agent", "#00a9e0", "Disabled")
+        self.assertIn("#6b7280", svg_dis)
+        self.assertIn("<line ", svg_dis)
 
     def test_get_services_returns_three_units(self):
         services = edr_tray.get_services()
