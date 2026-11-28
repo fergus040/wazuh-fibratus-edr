@@ -120,6 +120,7 @@ set -e
 mkdir -p /var/log/fibratus /var/log/clamav
 touch /var/log/fibratus/events.json /var/log/clamav/clamav.log
 OSSEC_CONF="/var/ossec/etc/ossec.conf"
+OSSEC_CHANGED=0
 if [ -f "${OSSEC_CONF}" ]; then
   if ! grep -q "/var/log/fibratus/events.json" "${OSSEC_CONF}"; then
     python3 - <<'PY'
@@ -128,6 +129,7 @@ c = Path("/var/ossec/etc/ossec.conf")
 s = Path("/etc/fibratus-wazuh/ossec-fibratus-localfile.conf").read_text()
 c.write_text(c.read_text().replace("</ossec_config>", f"\n{s}\n</ossec_config>"))
 PY
+    OSSEC_CHANGED=1
   fi
   if ! grep -q "/var/log/clamav/clamav.log" "${OSSEC_CONF}"; then
     python3 - <<'PY'
@@ -136,11 +138,15 @@ c = Path("/var/ossec/etc/ossec.conf")
 s = Path("/etc/fibratus-wazuh/ossec-clamav-localfile.conf").read_text()
 c.write_text(c.read_text().replace("</ossec_config>", f"\n{s}\n</ossec_config>"))
 PY
+    OSSEC_CHANGED=1
   fi
 fi
 systemctl daemon-reload || true
-systemctl enable --now fibratus-rs || true
-systemctl restart wazuh-agent || true
+systemctl enable fibratus-rs || true
+systemctl restart fibratus-rs || true
+if [ "${OSSEC_CHANGED}" -eq 1 ] || ! systemctl is-active --quiet wazuh-agent; then
+  systemctl restart wazuh-agent || true
+fi
 EOF
   chmod 0755 "${DEB_ROOT}/DEBIAN/postinst"
 

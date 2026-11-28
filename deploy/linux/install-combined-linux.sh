@@ -5,12 +5,23 @@
 set -euo pipefail
 
 if [ "${EUID}" -ne 0 ]; then
-  echo "Please run as root (sudo $0 <WAZUH_MANAGER_IP> [AGENT_NAME])"
+  echo "Please run as root (sudo $0 [--upgrade] <WAZUH_MANAGER_IP> [AGENT_NAME])"
   exit 1
 fi
 
-MANAGER_IP="${1:?Usage: $0 <WAZUH_MANAGER_IP> [AGENT_NAME]}"
-AGENT_NAME="${2:-$(hostname)}"
+UPGRADE_MODE=0
+if [ "${1:-}" = "--upgrade" ]; then
+  UPGRADE_MODE=1
+  shift
+fi
+
+if [ "${UPGRADE_MODE}" -eq 1 ]; then
+  MANAGER_IP="${1:-}"
+  AGENT_NAME="${2:-$(hostname)}"
+else
+  MANAGER_IP="${1:?Usage: $0 [--upgrade] <WAZUH_MANAGER_IP> [AGENT_NAME]}"
+  AGENT_NAME="${2:-$(hostname)}"
+fi
 WAZUH_VERSION="${WAZUH_VERSION:-4.9.2}"
 WAZUH_AGENT_GROUP="${WAZUH_AGENT_GROUP:-}"
 WAZUH_REGISTRATION_PASSWORD="${WAZUH_REGISTRATION_PASSWORD:-}"
@@ -50,8 +61,17 @@ if [ ! -d /sys/kernel/tracing/events ] && [ ! -d /sys/kernel/debug/tracing/event
   exit 1
 fi
 
-echo "[1/5] Installing upstream Wazuh Agent (${WAZUH_VERSION}), ClamAV, and tray dependencies (${DISTRO_FAMILY})..."
-if [ "${DISTRO_FAMILY}" = "debian" ]; then
+echo "[1/5] Checking/Installing upstream Wazuh Agent (${WAZUH_VERSION}), ClamAV, and tray dependencies (${DISTRO_FAMILY})..."
+if [ "${UPGRADE_MODE}" -eq 1 ] && [ -d /var/ossec ]; then
+  echo "  --upgrade mode: keeping existing wazuh-agent, client.keys, and ClamAV packages."
+  if [ "${DISTRO_FAMILY}" = "debian" ]; then
+    CLAMAV_SERVICE="clamav-daemon"
+    FRESHCLAM_SERVICE="clamav-freshclam"
+  else
+    CLAMAV_SERVICE="clamd@scan"
+    FRESHCLAM_SERVICE="clamav-freshclam"
+  fi
+elif [ "${DISTRO_FAMILY}" = "debian" ]; then
   apt-get update
   apt-get install -y --no-install-recommends curl gnupg apt-transport-https ca-certificates python3 \
     python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 clamav clamav-daemon
@@ -87,8 +107,8 @@ REPO
   FRESHCLAM_SERVICE="clamav-freshclam"
 fi
 
-# Ensure existing wazuh-agent points to MANAGER_IP and enroll with optional group/password
-if [ -f /var/ossec/etc/ossec.conf ]; then
+# Ensure existing wazuh-agent points to MANAGER_IP (if provided) and enroll if needed
+if [ -n "${MANAGER_IP}" ] && [ -f /var/ossec/etc/ossec.conf ]; then
   sed -i "s|<address>.*</address>|<address>${MANAGER_IP}</address>|g" /var/ossec/etc/ossec.conf
 fi
 if [ -n "${WAZUH_REGISTRATION_PASSWORD}" ]; then
@@ -96,7 +116,7 @@ if [ -n "${WAZUH_REGISTRATION_PASSWORD}" ]; then
   chmod 0640 /var/ossec/etc/authd.pass
   chown root:wazuh /var/ossec/etc/authd.pass 2>/dev/null || true
 fi
-if [ ! -s /var/ossec/etc/client.keys ]; then
+if [ -n "${MANAGER_IP}" ] && [ ! -s /var/ossec/etc/client.keys ]; then
   AUTH_ARGS=(-m "${MANAGER_IP}" -A "${AGENT_NAME}")
   if [ -n "${WAZUH_AGENT_GROUP}" ]; then
     AUTH_ARGS+=(-G "${WAZUH_AGENT_GROUP}")
@@ -141,9 +161,12 @@ if [ ! -x "${BIN_PATH}" ] || [ ! -f "${EBPF_PATH}" ]; then
   echo "Error: fibratus-rs or fibratus-ebpf build artifacts missing. Build them first with: ./scripts/build-ebpf.sh"
   exit 1
 fi
-install -m 0755 "${BIN_PATH}" /usr/local/bin/fibratus-rs
+# Atomic swap so a running fibratus-rs binary is never overwritten mid-execution
+install -m 0755 "${BIN_PATH}" /usr/local/bin/fibratus-rs.new
+mv -f /usr/local/bin/fibratus-rs.new /usr/local/bin/fibratus-rs
 install -d -m 0755 /usr/local/lib/fibratus
-install -m 0644 "${EBPF_PATH}" /usr/local/lib/fibratus/fibratus-ebpf
+install -m 0644 "${EBPF_PATH}" /usr/local/lib/fibratus/fibratus-ebpf.new
+mv -f /usr/local/lib/fibratus/fibratus-ebpf.new /usr/local/lib/fibratus/fibratus-ebpf
 mkdir -p /var/log/fibratus
 touch /var/log/fibratus/events.json
 install -m 0644 "${SCRIPT_DIR}/fibratus-rs.service" /etc/systemd/system/fibratus-rs.service
@@ -164,29 +187,38 @@ fi
 
 echo "[4/5] Wiring Fibratus JSON log and ClamAV log into /var/ossec/etc/ossec.conf..."
 OSSEC_CONF="/var/ossec/etc/ossec.conf"
-if ! grep -q "/var/log/fibratus/events.json" "${OSSEC_CONF}"; then
+OSSEC_CHANGED=0
+if [ -f "${OSSEC_CONF}" ] && ! grep -q "/var/log/fibratus/events.json" "${OSSEC_CONF}"; then
   python3 - <<PY
 from pathlib import Path
 conf = Path("${OSSEC_CONF}")
 snippet = Path("${SCRIPT_DIR}/ossec-fibratus-localfile.conf").read_text()
 conf.write_text(conf.read_text().replace("</ossec_config>", f"\n{snippet}\n</ossec_config>"))
 PY
+  OSSEC_CHANGED=1
 fi
-if ! grep -q "/var/log/clamav/clamav.log" "${OSSEC_CONF}"; then
+if [ -f "${OSSEC_CONF}" ] && ! grep -q "/var/log/clamav/clamav.log" "${OSSEC_CONF}"; then
   python3 - <<PY
 from pathlib import Path
 conf = Path("${OSSEC_CONF}")
 snippet = Path("${SCRIPT_DIR}/ossec-clamav-localfile.conf").read_text()
 conf.write_text(conf.read_text().replace("</ossec_config>", f"\n{snippet}\n</ossec_config>"))
 PY
+  OSSEC_CHANGED=1
 fi
 
-echo "[5/5] Enabling and starting clamav, fibratus-rs, wazuh-agent, and edr-tray..."
+echo "[5/5] Enabling and starting/restarting services (preserving wazuh-agent stream if ossec.conf unchanged)..."
 systemctl daemon-reload
 systemctl enable --now "${FRESHCLAM_SERVICE}" || true
 systemctl enable --now "${CLAMAV_SERVICE}" || true
-systemctl enable --now fibratus-rs
-systemctl enable --now wazuh-agent
+systemctl enable fibratus-rs
+systemctl restart fibratus-rs
+if [ "${OSSEC_CHANGED}" -eq 1 ] || ! systemctl is-active --quiet wazuh-agent; then
+  systemctl enable wazuh-agent
+  systemctl restart wazuh-agent
+else
+  echo "  ossec.conf unchanged; keeping wazuh-agent running uninterrupted."
+fi
 
 # Launch edr-tray immediately in the invoking desktop user's graphical session (if any)
 if [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then

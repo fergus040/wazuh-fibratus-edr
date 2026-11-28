@@ -20,8 +20,11 @@
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)]
-    [string]$ManagerIP,
+    [Parameter(Mandatory = $false)]
+    [string]$ManagerIP = "",
+
+    [Parameter(Mandatory = $false)]
+    [switch]$Upgrade,
 
     [Parameter(Mandatory = $false)]
     [string]$AgentName = $env:COMPUTERNAME,
@@ -45,6 +48,10 @@ if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     throw "Run this script in an elevated Administrator PowerShell session."
 }
 
+if ((-not $Upgrade) -and ($ManagerIP -eq "")) {
+    throw "Specify -ManagerIP <WAZUH_MANAGER_IP> for initial install, or pass -Upgrade for an in-place upgrade."
+}
+
 $WorkDir = Join-Path $env:TEMP "wazuh-fibratus-setup"
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 
@@ -63,14 +70,14 @@ if (-not (Test-Path (Join-Path $WazuhDir "wazuh-agent.exe"))) {
 }
 
 $OssecConf = Join-Path $WazuhDir "ossec.conf"
-if (Test-Path $OssecConf) {
+if (($ManagerIP -ne "") -and (Test-Path $OssecConf)) {
     $ConfRaw = Get-Content -Path $OssecConf -Raw
     $ConfRaw = $ConfRaw -replace "<address>.*?</address>", "<address>$ManagerIP</address>"
     Set-Content -Path $OssecConf -Value $ConfRaw -Encoding UTF8
 }
 
 $ClientKeys = Join-Path $WazuhDir "client.keys"
-if ((-not (Test-Path $ClientKeys)) -or ((Get-Item $ClientKeys).Length -eq 0)) {
+if (($ManagerIP -ne "") -and ((-not (Test-Path $ClientKeys)) -or ((Get-Item $ClientKeys).Length -eq 0))) {
     $AuthArgs = @("-m", $ManagerIP, "-A", $AgentName)
     if ($AgentGroup -ne "") { $AuthArgs += @("-G", $AgentGroup) }
     if ($RegistrationPassword -ne "") { $AuthArgs += @("-P", $RegistrationPassword) }
@@ -102,20 +109,27 @@ if (-not (Test-Path $EventsJson)) {
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Copy-Item -Path (Join-Path $ScriptDir "fibratus.yml") -Destination "C:\Program Files\Fibratus\fibratus.yml" -Force
 
+$OssecChanged = $false
 $ConfContent = Get-Content -Path $OssecConf -Raw
 if ($ConfContent -notmatch [regex]::Escape($EventsJson)) {
     $Snippet = Get-Content -Path (Join-Path $ScriptDir "ossec-fibratus-localfile.conf") -Raw
     $ConfContent = $ConfContent -replace "</ossec_config>", "`r`n$Snippet`r`n</ossec_config>"
+    $OssecChanged = $true
     Write-Host "  Added Fibratus localfile to ossec.conf"
 }
 if ($ConfContent -notmatch "Microsoft-Windows-Windows Defender/Operational") {
     $DefSnippet = Get-Content -Path (Join-Path $ScriptDir "ossec-defender-localfile.conf") -Raw
     $ConfContent = $ConfContent -replace "</ossec_config>", "`r`n$DefSnippet`r`n</ossec_config>"
+    $OssecChanged = $true
     Write-Host "  Added Windows Defender eventchannel to ossec.conf"
 }
-Set-Content -Path $OssecConf -Value $ConfContent -Encoding UTF8
+if ($OssecChanged) {
+    Set-Content -Path $OssecConf -Value $ConfContent -Encoding UTF8
+}
 
 Write-Host "[4/5] Installing and launching unified Windows taskbar tray indicator..." -ForegroundColor Cyan
+Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%EdrTray.ps1%'" -ErrorAction SilentlyContinue |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 $TrayDir = "C:\ProgramData\WazuhFibratus"
 New-Item -ItemType Directory -Force -Path $TrayDir | Out-Null
 $TrayScript = Join-Path $TrayDir "EdrTray.ps1"
@@ -139,6 +153,10 @@ Restart-Service -Name "Fibratus" -ErrorAction SilentlyContinue
 if ((Get-Service -Name "Fibratus" -ErrorAction SilentlyContinue).Status -ne "Running") {
     Start-Service -Name "Fibratus"
 }
-Restart-Service -Name "WazuhSvc"
+if ($OssecChanged -or ((Get-Service -Name "WazuhSvc" -ErrorAction SilentlyContinue).Status -ne "Running")) {
+    Restart-Service -Name "WazuhSvc"
+} else {
+    Write-Host "  ossec.conf unchanged; keeping WazuhSvc running uninterrupted." -ForegroundColor Gray
+}
 
 Write-Host "Combined Windows deployment complete. Manager: $ManagerIP | Agent: $AgentName" -ForegroundColor Green

@@ -73,6 +73,24 @@ sudo apt-get install -y ./fibratus-edr-wazuh_*_amd64.deb
 ```
 *(After installing the `.deb`, configure `<address>` in `/var/ossec/etc/ossec.conf`, enroll with `agent-auth` if needed, and restart `wazuh-agent`.)*
 
+### In-Place Upgrades (Zero-Loss Event Stream)
+
+To upgrade `fibratus-rs`, `fibratus-ebpf`, and `edr-tray` on a running endpoint without re-enrolling or interrupting `wazuh-agent`:
+
+- **Linux (Tarball)**:
+  ```bash
+  sudo ./install-combined-linux.sh --upgrade
+  ```
+- **Linux (`.deb`)**:
+  ```bash
+  sudo apt-get install -y ./fibratus-edr-wazuh_<new_ver>_amd64.deb
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  .\Install-CombinedWazuhFibratus.ps1 -Upgrade
+  ```
+`wazuh-agent` keeps its `client.keys` and `logcollector` file-offset bookmark, and is only restarted if `ossec.conf` changed.
+
 ---
 
 ## Part 3: End-User Desktop Guide (Services & Taskbar Tray)
