@@ -26,6 +26,11 @@ Rules live in [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-r
 | `100562` | 10 | Native Windows Fibratus high severity alert | — |
 | `100563` | 13 | Native Windows Fibratus critical alert (including callstack detections) | — |
 | `100564` | 12 | Native Windows Fibratus YARA memory/binary detection | T1055 |
+| `100570` | 14 | Correlation: Web/Office shell (`100511`) → credential access (`100520`) within 120s | T1059, T1003 |
+| `100571` | 14 | Correlation: Web/Office shell (`100511`) → outbound C2 (`100530`) within 120s | T1059, T1071 |
+| `100572` | 15 | Correlation: Fileless `memfd_create` (`100555`) → outbound connection (`100530`) same PID | T1620, T1071 |
+| `100573` | 14 | Correlation: Privilege escalation (`100557`) → persistence write (`100551`) within 180s | T1068, T1547 |
+| `100580` | 13 | Event-triggered Linux YARA detection (`fibratus-yara-scan`) | T1055, T1027 |
 
 ## Testing Rules Locally
 

@@ -19,7 +19,7 @@ if [ ! -x "${MUSL_BIN}" ] || [ ! -f "${EBPF_ELF}" ]; then
 fi
 
 rm -rf "${STAGE_DIR}"
-mkdir -p "${STAGE_DIR}/bin" "${STAGE_DIR}/tray/icons" "${STAGE_DIR}/active-response" "${STAGE_DIR}/wazuh-manager-ruleset/active-response" "${STAGE_DIR}/docs"
+mkdir -p "${STAGE_DIR}/bin" "${STAGE_DIR}/tray/icons" "${STAGE_DIR}/active-response" "${STAGE_DIR}/yara/rules" "${STAGE_DIR}/wazuh-manager-ruleset/active-response" "${STAGE_DIR}/docs"
 
 # 1. Endpoint binaries & configs
 cp "${MUSL_BIN}" "${STAGE_DIR}/bin/fibratus-rs"
@@ -40,7 +40,9 @@ cp "${REPO_ROOT}/deploy/linux/tray/49-fibratus-edr-tray.rules" "${STAGE_DIR}/tra
 cp "${REPO_ROOT}/deploy/linux/tray/icons/"*.svg "${STAGE_DIR}/tray/icons/"
 chmod 0755 "${STAGE_DIR}/tray/edr-tray.py"
 cp "${REPO_ROOT}/deploy/linux/active-response/fibratus-contain.py" "${STAGE_DIR}/active-response/"
-chmod 0755 "${STAGE_DIR}/active-response/fibratus-contain.py"
+cp "${REPO_ROOT}/deploy/linux/active-response/fibratus-yara-scan.py" "${STAGE_DIR}/active-response/"
+chmod 0755 "${STAGE_DIR}/active-response/fibratus-contain.py" "${STAGE_DIR}/active-response/fibratus-yara-scan.py"
+cp "${REPO_ROOT}/deploy/linux/yara/rules/"*.yar "${STAGE_DIR}/yara/rules/"
 
 # 2. Wazuh Manager ruleset & Active Response bundle
 cp "${REPO_ROOT}/wazuh-rules/rules/0500-fibratus_rules.xml" "${STAGE_DIR}/wazuh-manager-ruleset/"

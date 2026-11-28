@@ -199,6 +199,68 @@
     <group>persistence,rootkit,ebpf,</group>
   </rule>
 
+  <!-- Stateful Multi-Event Correlation Rules -->
+  <rule id="100570" level="14" timeframe="120">
+    <if_sid>100520</if_sid>
+    <if_matched_sid>100511</if_matched_sid>
+    <same_field>host.hostname</same_field>
+    <description>Fibratus Correlation: Web/Office shell (100511) followed by credential file access (100520) on $(host.hostname)</description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1003</id>
+    </mitre>
+    <group>attack,correlation,credential_access,</group>
+  </rule>
+
+  <rule id="100571" level="14" timeframe="120">
+    <if_sid>100530</if_sid>
+    <if_matched_sid>100511</if_matched_sid>
+    <same_field>host.hostname</same_field>
+    <description>Fibratus Correlation: Web/Office shell (100511) followed by outbound C2 connection (100530) on $(host.hostname)</description>
+    <mitre>
+      <id>T1059</id>
+      <id>T1071</id>
+    </mitre>
+    <group>attack,correlation,command_and_control,</group>
+  </rule>
+
+  <rule id="100572" level="15" timeframe="120">
+    <if_sid>100530</if_sid>
+    <if_matched_sid>100555</if_matched_sid>
+    <same_field>event.pid</same_field>
+    <description>Fibratus Correlation: Fileless memfd_create (100555) followed by outbound connection (100530) from PID $(event.pid)</description>
+    <mitre>
+      <id>T1620</id>
+      <id>T1071</id>
+    </mitre>
+    <group>attack,correlation,fileless,</group>
+  </rule>
+
+  <rule id="100573" level="14" timeframe="180">
+    <if_sid>100551</if_sid>
+    <if_matched_sid>100557</if_matched_sid>
+    <same_field>host.hostname</same_field>
+    <description>Fibratus Correlation: Privilege escalation (100557) followed by persistence modification (100551) on $(host.hostname)</description>
+    <mitre>
+      <id>T1068</id>
+      <id>T1547</id>
+    </mitre>
+    <group>attack,correlation,persistence,</group>
+  </rule>
+
+  <!-- Event-triggered Linux YARA detection (Active Response output) -->
+  <rule id="100580" level="13">
+    <decoded_as>json</decoded_as>
+    <field name="integration">^fibratus-yara$</field>
+    <field name="matched">^true$</field>
+    <description>Fibratus Linux YARA Detection: $(yara_rule) matched on $(target) (PID $(pid))</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1027</id>
+    </mitre>
+    <group>fibratus,yara,malware,</group>
+  </rule>
+
   <!-- Native Windows Fibratus behavioral / YARA / callstack alerts (alerts.json) -->
   <rule id="100560" level="3">
     <decoded_as>json</decoded_as>

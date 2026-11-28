@@ -11,3 +11,15 @@
   <location>local</location>
   <rules_id>100511,100550,100552</rules_id>
 </active-response>
+
+<command>
+  <name>fibratus-yara-scan</name>
+  <executable>fibratus-yara-scan</executable>
+  <timeout_allowed>no</timeout_allowed>
+</command>
+
+<active-response>
+  <command>fibratus-yara-scan</command>
+  <location>local</location>
+  <rules_id>100553,100555,100556</rules_id>
+</active-response>

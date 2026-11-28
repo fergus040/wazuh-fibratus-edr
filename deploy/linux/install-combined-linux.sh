@@ -74,7 +74,7 @@ if [ "${UPGRADE_MODE}" -eq 1 ] && [ -d /var/ossec ]; then
 elif [ "${DISTRO_FAMILY}" = "debian" ]; then
   apt-get update
   apt-get install -y --no-install-recommends curl gnupg apt-transport-https ca-certificates python3 \
-    python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 clamav clamav-daemon
+    python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 clamav clamav-daemon yara
 
   if ! dpkg -s wazuh-agent >/dev/null 2>&1; then
     curl -s https://packages.wazuh.com/key/GPG-KEY-WAZUH | gpg --no-default-keyring --keyring gnupg-ring:/usr/share/keyrings/wazuh.gpg --import
@@ -87,7 +87,7 @@ elif [ "${DISTRO_FAMILY}" = "debian" ]; then
   FRESHCLAM_SERVICE="clamav-freshclam"
 else
   PKG_MGR="$(command -v dnf || command -v yum)"
-  "${PKG_MGR}" install -y curl gnupg2 ca-certificates python3 python3-gobject gtk3 libayatana-appindicator-gtk3 clamav clamd clamav-update || \
+  "${PKG_MGR}" install -y curl gnupg2 ca-certificates python3 python3-gobject gtk3 libayatana-appindicator-gtk3 clamav clamd clamav-update yara || \
     "${PKG_MGR}" install -y curl gnupg2 ca-certificates python3 python3-gobject gtk3 clamav clamd clamav-update
 
   if ! rpm -q wazuh-agent >/dev/null 2>&1; then
@@ -184,6 +184,14 @@ fi
 if [ -d /var/ossec/active-response/bin ] && [ -f "${SCRIPT_DIR}/active-response/fibratus-contain.py" ]; then
   install -m 0750 "${SCRIPT_DIR}/active-response/fibratus-contain.py" /var/ossec/active-response/bin/fibratus-contain
   chown root:wazuh /var/ossec/active-response/bin/fibratus-contain 2>/dev/null || true
+fi
+if [ -d /var/ossec/active-response/bin ] && [ -f "${SCRIPT_DIR}/active-response/fibratus-yara-scan.py" ]; then
+  install -m 0750 "${SCRIPT_DIR}/active-response/fibratus-yara-scan.py" /var/ossec/active-response/bin/fibratus-yara-scan
+  chown root:wazuh /var/ossec/active-response/bin/fibratus-yara-scan 2>/dev/null || true
+fi
+if [ -d "${SCRIPT_DIR}/yara/rules" ]; then
+  install -d -m 0755 /etc/fibratus-wazuh/yara
+  install -m 0644 "${SCRIPT_DIR}/yara/rules/"*.yar /etc/fibratus-wazuh/yara/ 2>/dev/null || true
 fi
 
 if command -v restorecon >/dev/null 2>&1; then

@@ -110,6 +110,8 @@ services:
       - ../linux/ossec-fibratus-localfile.conf:/etc/wazuh-fibratus-localfile.conf:ro
       - ../linux/ossec-clamav-localfile.conf:/etc/wazuh-clamav-localfile.conf:ro
       - ../linux/active-response/fibratus-contain.py:/var/ossec/active-response/bin/fibratus-contain:ro
+      - ../linux/active-response/fibratus-yara-scan.py:/var/ossec/active-response/bin/fibratus-yara-scan:ro
+      - ../linux/yara/rules:/etc/fibratus-wazuh/yara:ro
       - ../../fibratus-rs/target/x86_64-unknown-linux-musl/release/fibratus-rs:/usr/local/bin/fibratus-rs:ro
       - ../../fibratus-rs/target/bpfel-unknown-none/release/fibratus-ebpf:/usr/local/lib/fibratus/fibratus-ebpf:ro
       - /sys/kernel/debug:/sys/kernel/debug:ro

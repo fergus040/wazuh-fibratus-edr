@@ -55,6 +55,7 @@ fi
 echo "=== [3b/4] Running Linux tray & Active Response unit tests ==="
 python3 -m unittest "${REPO_ROOT}/deploy/linux/tray/test_edr_tray.py"
 python3 -m unittest "${REPO_ROOT}/deploy/linux/active-response/test_fibratus_contain.py"
+python3 -m unittest "${REPO_ROOT}/deploy/linux/active-response/test_fibratus_yara_scan.py"
 
 echo "=== [4/4] Checking live Wazuh Manager logtest (optional) ==="
 if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -q '^wazuh-lab-manager$'; then
