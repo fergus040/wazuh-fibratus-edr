@@ -202,7 +202,24 @@ fn regression_sha256_hash_cache_and_persistence_filter() {
     let mut ev_persist = RawKernelEvent::zeroed(RawEventKind::FileOpen);
     let p = b"/etc/ld.so.preload";
     ev_persist.path[..p.len()].copy_from_slice(p);
+    ev_persist.arg0 = 0x41; // O_WRONLY | O_CREAT
     assert!(is_high_signal_event(&ev_persist));
+
+    // Read-only open of systemd unit should be filtered in high-signal mode
+    let mut ev_ro_systemd = RawKernelEvent::zeroed(RawEventKind::FileOpen);
+    let ps = b"/etc/systemd/system/wazuh-agent.service";
+    ev_ro_systemd.path[..ps.len()].copy_from_slice(ps);
+    ev_ro_systemd.arg0 = 0; // O_RDONLY
+    assert!(!is_high_signal_event(&ev_ro_systemd));
+
+    // Local AF_UNIX (1) connect should be filtered in high-signal mode; AF_INET (2) kept
+    let mut ev_unix = RawKernelEvent::zeroed(RawEventKind::NetConnect);
+    ev_unix.arg0 = (1u64 << 48) as i64;
+    assert!(!is_high_signal_event(&ev_unix));
+
+    let mut ev_inet = RawKernelEvent::zeroed(RawEventKind::NetConnect);
+    ev_inet.arg0 = (2u64 << 48) as i64;
+    assert!(is_high_signal_event(&ev_inet));
 
     let mut ev_noise = RawKernelEvent::zeroed(RawEventKind::FileOpen);
     let p2 = b"/usr/lib/x86_64-linux-gnu/libc.so.6";

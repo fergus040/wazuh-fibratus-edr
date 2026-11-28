@@ -25,16 +25,22 @@ pub fn should_exclude_comm(comm: &str) -> bool {
     EXCLUDED_COMMS.iter().any(|&excluded| excluded == comm)
 }
 
+/// Linux `openat` write/create/truncate flags (`O_WRONLY | O_RDWR | O_CREAT | O_TRUNC`).
+const OPEN_WRITE_MASK: i64 = 0x1 | 0x2 | 0x40 | 0x200;
+
 /// High-signal EDR filter to avoid saturating Wazuh's agent queue with noisy
-/// read-only `/proc`/`/sys`/`.so` opens and `fork`/`exit` churn.
+/// read-only `/proc`/`/sys`/`.so` opens, local `AF_UNIX` IPC, and `fork`/`exit` churn.
 pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {
     match RawEventKind::from_u32(raw.kind) {
         Some(RawEventKind::ProcessExec)
         | Some(RawEventKind::FileDelete)
-        | Some(RawEventKind::NetConnect)
-        | Some(RawEventKind::DnsQuery)
         | Some(RawEventKind::Ptrace)
         | Some(RawEventKind::ModuleLoad) => true,
+        Some(RawEventKind::NetConnect) | Some(RawEventKind::DnsQuery) => {
+            let family = ((raw.arg0 as u64) >> 48) as u16;
+            // Only emit real IPv4 (AF_INET=2) / IPv6 (AF_INET6=10) network events, not AF_UNIX/AF_NETLINK
+            family == 2 || family == 10
+        }
         Some(RawEventKind::ImageLoad) => {
             let path = cstr_bytes_to_string(&raw.path);
             !path.is_empty()
@@ -45,14 +51,19 @@ pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {
         }
         Some(RawEventKind::FileOpen) => {
             let path = cstr_bytes_to_string(&raw.path);
-            path.starts_with("/etc/shadow")
+            if path.starts_with("/etc/shadow")
                 || path.starts_with("/etc/sudoers")
                 || path.starts_with("/root/.ssh")
                 || path.starts_with("/var/ossec/etc")
-                || path.starts_with("/etc/systemd/system")
-                || path.starts_with("/etc/cron")
-                || path.starts_with("/etc/ld.so.preload")
-                || path.starts_with("/etc/pam.d")
+            {
+                return true;
+            }
+            // Persistence directories: only emit on write/create/truncate (skip systemd read-only lookups)
+            (raw.arg0 & OPEN_WRITE_MASK) != 0
+                && (path.starts_with("/etc/systemd/system")
+                    || path.starts_with("/etc/cron")
+                    || path.starts_with("/etc/ld.so.preload")
+                    || path.starts_with("/etc/pam.d"))
         }
         Some(RawEventKind::ProcessFork) | Some(RawEventKind::ProcessExit) | None => false,
     }

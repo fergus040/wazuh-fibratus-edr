@@ -87,18 +87,65 @@ def human_status_label(state: ServiceState) -> str:
 
 
 def query_systemd(unit: str) -> Tuple[str, str]:
-    """Queries `systemctl is-active` and `systemctl is-enabled` for a unit."""
-    def _run(args: List[str]) -> str:
-        try:
-            res = subprocess.run(
-                args, capture_output=True, text=True, timeout=2, check=False
-            )
-            out = res.stdout.strip()
-            return out if out else "unknown"
-        except Exception:
-            return "unknown"
+    """
+    Queries systemd unit `ActiveState` and `UnitFileState` over D-Bus (zero process spawn),
+    falling back to `systemctl` only if D-Bus is unavailable.
+    """
+    try:
+        from gi.repository import Gio, GLib
 
-    return _run(["systemctl", "is-active", unit]), _run(["systemctl", "is-enabled", unit])
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        unit_name = f"{unit}.service" if not unit.endswith(".service") else unit
+        mgr = Gio.DBusProxy.new_sync(
+            bus,
+            Gio.DBusProxyFlags.NONE,
+            None,
+            "org.freedesktop.systemd1",
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            None,
+        )
+        enabled = mgr.call_sync(
+            "GetUnitFileState",
+            GLib.Variant("(s)", (unit_name,)),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+        ).unpack()[0]
+        try:
+            unit_path = mgr.call_sync(
+                "GetUnit",
+                GLib.Variant("(s)", (unit_name,)),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            ).unpack()[0]
+            unit_proxy = Gio.DBusProxy.new_sync(
+                bus,
+                Gio.DBusProxyFlags.NONE,
+                None,
+                "org.freedesktop.systemd1",
+                unit_path,
+                "org.freedesktop.systemd1.Unit",
+                None,
+            )
+            active_var = unit_proxy.get_cached_property("ActiveState")
+            active = active_var.unpack() if active_var else "inactive"
+        except Exception:
+            active = "inactive"
+        return active, enabled
+    except Exception:
+        def _run(args: List[str]) -> str:
+            try:
+                res = subprocess.run(
+                    args, capture_output=True, text=True, timeout=2, check=False
+                )
+                out = res.stdout.strip()
+                return out if out else "unknown"
+            except Exception:
+                return "unknown"
+
+        return _run(["systemctl", "is-active", unit]), _run(["systemctl", "is-enabled", unit])
 
 
 def build_systemctl_command(action: str, units: List[str], use_pkexec: bool = True) -> List[str]:
