@@ -1,56 +1,74 @@
-# Wazuh + Fibratus EDR Integration Project
+# Wazuh + Fibratus Kernel EDR Add-On
 
-Side-by-side integration of the **Wazuh Security Agent** and **Fibratus EDR** across **Windows** and **Linux**, featuring:
+An open-source **kernel-level Endpoint Detection & Response (EDR) add-on for Wazuh**, based on [Fibratus](https://github.com/rabbitstack/fibratus), providing unified behavioral telemetry across **Windows** and **Linux** without modifying the upstream Wazuh Agent or Manager codebase.
 
-1. **Easy Start/Stop Local Test Lab** (`deploy/docker/`) on Pop!_OS 24.04 using Docker Compose (Wazuh Manager, Indexer, Dashboard, and a Linux Agent container, with ports exposed for an external Windows host/VM).
-2. **Combined Agent Deployments** (`deploy/linux/`, `deploy/windows/`) that preserve **100% compatibility with the upstream Wazuh codebase** by having Fibratus emit structured JSON events tailed by Wazuh's `localfile` (`json` format) collector.
-3. **Fibratus-RS (`fibratus-rs/`)**: A Linux port of Fibratus written in **Rust** using pure-Rust eBPF (`aya`) and `/proc` enrichment, thoroughly commented for human readers.
-4. **Continuous Regression Testing** (`scripts/run-regressions.sh`, `fibratus-rs/tests/`): Automated regression tests runnable with every build, validating event schemas, `/proc` enrichment, Windows/Linux JSON parity, and Wazuh decoder/rule matching.
-5. **Wazuh Decoders, Rule Sets & Documentation** (`wazuh-rules/`, `docs/`): Cross-platform Wazuh rules for Fibratus telemetry and comprehensive user/operator documentation.
+- **Linux (`fibratus-rs`)**: Pure-Rust eBPF tracepoint collector (`aya`), `/proc` process-tree enrichment, cached SHA-256 binary hashing, ClamAV antivirus integration, and a unified taskbar status tray.
+- **Windows**: Fibratus ETW kernel telemetry + Windows Defender (`eventchannel`) integration + unified taskbar status tray.
+- **Wazuh Manager Ruleset**: Cross-platform detection rules (`100500`–`100599`) mapped to MITRE ATT&CK, compatible with **any** Wazuh 4.x Manager.
 
-## Repository Layout
+---
 
-```text
-.
-├── README.md
-├── Makefile                     # Top-level targets: lab-up, lab-down, build, test, regressions
-├── docs/
-│   ├── ARCHITECTURE.md          # System architecture & Windows/Linux event parity
-│   ├── ROADMAP.md               # Phased implementation roadmap
-│   ├── USER_GUIDE.md            # Operator guide for lab, Linux, and Windows agents
-│   ├── RULES_REFERENCE.md       # Reference for Fibratus Wazuh decoders & rules
-│   └── TESTING_AND_REGRESSIONS.md # How to run and extend regression tests
-├── deploy/
-│   ├── docker/                  # Pop!_OS Docker Compose Wazuh Manager + Indexer + Dashboard + Linux Agent
-│   ├── linux/                   # Linux combined Wazuh + Fibratus-RS deployment & systemd unit
-│   └── windows/                 # Windows combined Wazuh + Fibratus deployment (PowerShell + configs)
-├── fibratus-rs/                 # Rust port of Fibratus for Linux (aya eBPF + /proc)
-│   ├── Cargo.toml
-│   ├── fibratus-common/         # Shared event schema & JSON serialization (no_std compatible)
-│   ├── fibratus-ebpf/           # Kernel-space eBPF probes (aya-ebpf)
-│   └── fibratus-core/           # Userspace collector, /proc enrichment, JSON sink, CLI
-├── wazuh-rules/
-│   ├── decoders/                # Wazuh XML decoders for Fibratus JSON events
-│   └── rules/                   # Wazuh XML detection rules (process, file, network, Linux/Windows)
-└── scripts/
-    ├── lab.sh                   # Easy start/stop/status/logs wrapper for Pop!_OS
-    └── run-regressions.sh       # Regression test suite run on every build
+## Supported Operating Systems
+
+| Platform | Supported Distributions / Versions | Architecture & Requirements | Telemetry & AV Stack |
+| :--- | :--- | :--- | :--- |
+| **Linux (Debian family)** | Ubuntu 22.04 / 24.04+, Pop!_OS 22.04 / 24.04+, Debian 11 / 12+ | `x86_64`, Kernel `>= 5.8` (BTF + `tracefs`) | `fibratus-rs` (static `musl` eBPF) + `wazuh-agent` + `clamav` |
+| **Linux (RHEL family)** | RHEL 8 / 9+, Rocky Linux 8 / 9+, AlmaLinux 8 / 9+, Fedora 39+ | `x86_64`, Kernel `>= 5.8` (BTF + `tracefs`) | `fibratus-rs` (static `musl` eBPF) + `wazuh-agent` + `clamd` |
+| **Windows** | Windows 10, Windows 11, Windows Server 2019 / 2022 | `x86_64`, PowerShell 5.1+ | Fibratus (ETW) + `wazuh-agent` + Windows Defender |
+
+---
+
+## Deploying to Your Wazuh Instance
+
+You can deploy the clients and ruleset to **any existing Wazuh Manager** (production, cloud, or local).
+
+### 1. Load the Ruleset on Your Wazuh Manager
+```bash
+cd wazuh-rules
+sudo ./install-ruleset.sh
 ```
+*(Or copy [0500-fibratus_rules.xml](file:///home/jon/Documents/Wazuh/wazuh-rules/rules/0500-fibratus_rules.xml) to `/var/ossec/etc/rules/` and restart `wazuh-manager`.)*
 
-## Quick Start (Pop!_OS)
+### 2. Deploy to Linux Endpoints
+Build or download the release bundle (`make package` generates `dist/fibratus-wazuh-linux-x86_64-<ver>.tar.gz` and `.deb`), then run:
+```bash
+sudo ./deploy/linux/install-combined-linux.sh <WAZUH_MANAGER_IP> [AGENT_NAME]
+```
+Supports enterprise enrollment flags `WAZUH_AGENT_GROUP` and `WAZUH_REGISTRATION_PASSWORD`. See [docs/DISTRIBUTION_GUIDE.md](file:///home/jon/Documents/Wazuh/docs/DISTRIBUTION_GUIDE.md).
+
+### 3. Deploy to Windows Endpoints
+Run in an elevated Administrator PowerShell session:
+```powershell
+.\deploy\windows\Install-CombinedWazuhFibratus.ps1 -ManagerIP "<WAZUH_MANAGER_IP>"
+```
+Supports `-AgentGroup` and `-RegistrationPassword`.
+
+---
+
+## Local Development & Test Lab (Optional)
+
+The repository includes an optional Docker Compose test lab (`deploy/docker/`) for developing `fibratus-rs` and testing rules locally:
 
 ```bash
-# 1. Start the local Wazuh test lab
+# Start Wazuh Manager, Indexer, Dashboard (http://localhost:5601), and a Linux eBPF Agent
 ./scripts/lab.sh up
 
-# 2. Check status and endpoints (Dashboard: http://localhost:5601, Manager: 1514/1515)
-./scripts/lab.sh status
-
-# 3. Run regression tests (Rust unit/integration + schema + Wazuh rule checks)
+# Run XML, schema, Rust, tray, and wazuh-logtest regressions
 ./scripts/run-regressions.sh
 
-# 4. Stop the lab cleanly
-./scripts/lab.sh down
+# Build static musl + eBPF binaries and distribution bundles (.tar.gz, .zip, .deb)
+./scripts/build-ebpf.sh
+./scripts/package-release.sh
 ```
 
-See [docs/USER_GUIDE.md](docs/USER_GUIDE.md) for connecting your external Windows host/VM and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for design details.
+---
+
+## Documentation
+
+- [Distribution & Enterprise Deployment Guide](file:///home/jon/Documents/Wazuh/docs/DISTRIBUTION_GUIDE.md)
+- [Windows Sysmon & Defender Parity Matrix](file:///home/jon/Documents/Wazuh/docs/SYSMON_DEFENDER_PARITY.md)
+- [Wazuh Rules Reference](file:///home/jon/Documents/Wazuh/docs/RULES_REFERENCE.md)
+- [System Architecture](file:///home/jon/Documents/Wazuh/docs/ARCHITECTURE.md)
+- [Operator User Guide](file:///home/jon/Documents/Wazuh/docs/USER_GUIDE.md)
+- [Testing & Regressions](file:///home/jon/Documents/Wazuh/docs/TESTING_AND_REGRESSIONS.md)
+- [Project Roadmap](file:///home/jon/Documents/Wazuh/docs/ROADMAP.md)
