@@ -127,7 +127,19 @@ cd .\fibratus-wazuh-win\fibratus-wazuh-windows-x86_64-*
 
 ---
 
-## Part 6: Troubleshooting
+## Part 6: Hybrid Containment (Active Response)
+
+- **Windows (Sub-millisecond Native Fibratus)**:
+  [fibratus-containment.yml](file:///home/jon/Documents/Wazuh/deploy/windows/fibratus-containment.yml) runs inline in Fibratus ETW to immediately `kill` Office-spawned shells (`WINWORD.EXE` → `powershell.exe`) and credential dumpers (`mimikatz.exe`, `procdump.exe`) while still forwarding the JSON alert to Wazuh.
+- **Linux & Cross-Host (Wazuh Active Response)**:
+  [fibratus-active-response.xml](file:///home/jon/Documents/Wazuh/wazuh-rules/active-response/fibratus-active-response.xml) triggers [fibratus-contain.py](file:///home/jon/Documents/Wazuh/deploy/linux/active-response/fibratus-contain.py) (`/var/ossec/active-response/bin/fibratus-contain`) on Level 12 rules **`100511`**, **`100550`**, and **`100552`**:
+  - **`kill`**: Verifies `pid > 1` and `/proc/<pid>/comm` match before sending `SIGKILL`.
+  - **`quarantine`**: Moves dropped binaries from `/tmp/`, `/dev/shm/`, `/var/tmp/`, or `/home/` into `/var/ossec/quarantine/fibratus/` (`chmod 0000`).
+  - **`isolate`** (pass `extra_args: ["isolate"]`): Applies `nftables` (or `iptables` fallback) host isolation allowing only loopback and Wazuh Manager ports `1514`/`1515`, rolled back automatically on `command: "delete"`.
+
+---
+
+## Part 7: Troubleshooting
 
 - **Check service logs**:
   ```bash

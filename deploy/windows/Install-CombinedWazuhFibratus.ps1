@@ -108,6 +108,11 @@ if (-not (Test-Path $EventsJson)) {
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Copy-Item -Path (Join-Path $ScriptDir "fibratus.yml") -Destination "C:\Program Files\Fibratus\fibratus.yml" -Force
+$FibratusRulesDir = "C:\Program Files\Fibratus\Rules"
+New-Item -ItemType Directory -Force -Path $FibratusRulesDir | Out-Null
+if (Test-Path (Join-Path $ScriptDir "fibratus-containment.yml")) {
+    Copy-Item -Path (Join-Path $ScriptDir "fibratus-containment.yml") -Destination (Join-Path $FibratusRulesDir "fibratus-containment.yml") -Force
+}
 
 $OssecChanged = $false
 $ConfContent = Get-Content -Path $OssecConf -Raw

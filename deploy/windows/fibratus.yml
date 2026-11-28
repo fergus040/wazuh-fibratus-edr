@@ -20,6 +20,10 @@ output:
 
 filters:
   rules:
+    macros: {}
+    # Load local sub-millisecond containment rules (kill on critical behavioral match)
+    from-paths:
+      - C:\Program Files\Fibratus\Rules\fibratus-containment.yml
     # Keep: CreateProcess, TerminateProcess, CreateFile, DeleteFile, RenameFile,
     #       Connect, Accept, DnsQuery, LoadImage, RegSetValue, RegCreateKey, RegDelete*
     # Drop: High-volume read/query/per-packet chatter that does not trigger EDR rules.

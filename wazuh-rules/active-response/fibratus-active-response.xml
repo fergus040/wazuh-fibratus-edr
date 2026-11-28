@@ -1,0 +1,13 @@
+<!-- Wazuh Manager Active Response configuration for Fibratus EDR Level 12 rules.
+     Place inside <ossec_config> in /var/ossec/etc/ossec.conf on the Wazuh Manager. -->
+<command>
+  <name>fibratus-contain</name>
+  <executable>fibratus-contain</executable>
+  <timeout_allowed>yes</timeout_allowed>
+</command>
+
+<active-response>
+  <command>fibratus-contain</command>
+  <location>local</location>
+  <rules_id>100511,100550,100552</rules_id>
+</active-response>

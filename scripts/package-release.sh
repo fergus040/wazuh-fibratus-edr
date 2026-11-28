@@ -19,7 +19,7 @@ if [ ! -x "${MUSL_BIN}" ] || [ ! -f "${EBPF_ELF}" ]; then
 fi
 
 rm -rf "${STAGE_DIR}"
-mkdir -p "${STAGE_DIR}/bin" "${STAGE_DIR}/tray/icons" "${STAGE_DIR}/wazuh-manager-ruleset" "${STAGE_DIR}/docs"
+mkdir -p "${STAGE_DIR}/bin" "${STAGE_DIR}/tray/icons" "${STAGE_DIR}/active-response" "${STAGE_DIR}/wazuh-manager-ruleset/active-response" "${STAGE_DIR}/docs"
 
 # 1. Endpoint binaries & configs
 cp "${MUSL_BIN}" "${STAGE_DIR}/bin/fibratus-rs"
@@ -39,9 +39,12 @@ cp "${REPO_ROOT}/deploy/linux/tray/edr-tray.desktop" "${STAGE_DIR}/tray/"
 cp "${REPO_ROOT}/deploy/linux/tray/49-fibratus-edr-tray.rules" "${STAGE_DIR}/tray/"
 cp "${REPO_ROOT}/deploy/linux/tray/icons/"*.svg "${STAGE_DIR}/tray/icons/"
 chmod 0755 "${STAGE_DIR}/tray/edr-tray.py"
+cp "${REPO_ROOT}/deploy/linux/active-response/fibratus-contain.py" "${STAGE_DIR}/active-response/"
+chmod 0755 "${STAGE_DIR}/active-response/fibratus-contain.py"
 
-# 2. Wazuh Manager ruleset bundle
+# 2. Wazuh Manager ruleset & Active Response bundle
 cp "${REPO_ROOT}/wazuh-rules/rules/0500-fibratus_rules.xml" "${STAGE_DIR}/wazuh-manager-ruleset/"
+cp "${REPO_ROOT}/wazuh-rules/active-response/fibratus-active-response.xml" "${STAGE_DIR}/wazuh-manager-ruleset/active-response/"
 cp "${REPO_ROOT}/wazuh-rules/install-ruleset.sh" "${STAGE_DIR}/wazuh-manager-ruleset/"
 cp "${REPO_ROOT}/wazuh-rules/tests/sample_events.ndjson" "${STAGE_DIR}/wazuh-manager-ruleset/"
 chmod 0755 "${STAGE_DIR}/wazuh-manager-ruleset/install-ruleset.sh"
@@ -218,6 +221,7 @@ mkdir -p "${WIN_STAGE}/tray" "${WIN_STAGE}/wazuh-manager-ruleset" "${WIN_STAGE}/
 cp "${REPO_ROOT}/deploy/windows/Install-CombinedWazuhFibratus.ps1" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/Uninstall-CombinedWazuhFibratus.ps1" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/fibratus.yml" "${WIN_STAGE}/"
+cp "${REPO_ROOT}/deploy/windows/fibratus-containment.yml" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/ossec-fibratus-localfile.conf" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/ossec-defender-localfile.conf" "${WIN_STAGE}/"
 cp "${REPO_ROOT}/deploy/windows/tray/EdrTray.ps1" "${WIN_STAGE}/tray/"

@@ -181,6 +181,11 @@ if [ -d /etc/polkit-1/rules.d ]; then
   install -m 0644 "${SCRIPT_DIR}/tray/49-fibratus-edr-tray.rules" /etc/polkit-1/rules.d/49-fibratus-edr-tray.rules
 fi
 
+if [ -d /var/ossec/active-response/bin ] && [ -f "${SCRIPT_DIR}/active-response/fibratus-contain.py" ]; then
+  install -m 0750 "${SCRIPT_DIR}/active-response/fibratus-contain.py" /var/ossec/active-response/bin/fibratus-contain
+  chown root:wazuh /var/ossec/active-response/bin/fibratus-contain 2>/dev/null || true
+fi
+
 if command -v restorecon >/dev/null 2>&1; then
   restorecon -Rv /var/log/fibratus /var/log/clamav /usr/local/bin/fibratus-rs /usr/local/lib/fibratus 2>/dev/null || true
 fi

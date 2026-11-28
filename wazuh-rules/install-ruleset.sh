@@ -32,6 +32,18 @@ chmod 0640 "${WAZUH_DIR}/etc/rules/0500-fibratus_rules.xml"
 # Ensure built-in Wazuh JSON_Decoder is not overridden
 rm -f "${WAZUH_DIR}/etc/decoders/0500-fibratus_decoders.xml"
 
+# Wire Active Response blocks into Manager ossec.conf if present and not yet configured
+AR_XML="${SCRIPT_DIR}/active-response/fibratus-active-response.xml"
+if [ -f "${AR_XML}" ] && [ -f "${WAZUH_DIR}/etc/ossec.conf" ] && ! grep -q "fibratus-contain" "${WAZUH_DIR}/etc/ossec.conf"; then
+  python3 - "${WAZUH_DIR}/etc/ossec.conf" "${AR_XML}" <<'PY'
+import sys
+from pathlib import Path
+conf = Path(sys.argv[1])
+snippet = Path(sys.argv[2]).read_text()
+conf.write_text(conf.read_text().replace("</ossec_config>", f"\n{snippet}\n</ossec_config>"))
+PY
+fi
+
 echo "[2/3] Validating ruleset with wazuh-logtest (if sample_events.ndjson is present)..."
 SAMPLE="${SCRIPT_DIR}/sample_events.ndjson"
 if [ ! -f "${SAMPLE}" ]; then
