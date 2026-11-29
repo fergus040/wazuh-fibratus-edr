@@ -1,10 +1,16 @@
 <!--
   Fibratus EDR Detection Rules for Wazuh (IDs 100500 - 100599)
-  Cross-platform ruleset covering Linux (fibratus-rs) and Windows (Fibratus).
+  Separated parent trees:
+    - 100500: Linux fibratus-rs JSON telemetry (integration == "fibratus")
+    - 100560: Windows Fibratus v3.1.1 Event Log alerts (win.system.providerName == "Fibratus")
 -->
 <group name="fibratus,edr,">
 
-  <!-- Base grouping rule: matches any event from Fibratus -->
+  <!-- =================================================================== -->
+  <!-- Linux fibratus-rs Telemetry Parent & Detection Rules (100500-100559) -->
+  <!-- =================================================================== -->
+
+  <!-- Base grouping rule: matches telemetry from Linux fibratus-rs -->
   <rule id="100500" level="0">
     <decoded_as>json</decoded_as>
     <field name="integration">^fibratus$</field>
@@ -46,6 +52,7 @@
   <!-- Sensitive Linux credential / privilege file access -->
   <rule id="100520" level="10">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.category">^file$</field>
     <field name="params.path" type="pcre2">^(/etc/shadow|/etc/sudoers|/root/\.ssh/authorized_keys)</field>
     <description>Fibratus: Access to sensitive Linux credential/privilege file ($(params.path)) by $(process.name)</description>
@@ -56,49 +63,51 @@
     <group>credential_access,</group>
   </rule>
 
-  <!-- Log or audit trail deletion -->
+  <!-- Defense evasion: deletion of security or system logs -->
   <rule id="100521" level="10">
     <if_sid>100500</if_sid>
     <field name="event.category">^file$</field>
     <field name="event.name">^DeleteFile$</field>
     <field name="params.path" type="pcre2">(?i)(/var/log/|/var/ossec/logs/|Security\.evtx)</field>
-    <description>Fibratus: Potential indicator removal - deletion of log file ($(params.path)) by $(process.name)</description>
+    <description>Fibratus: Potential log tampering - file deleted ($(params.path)) by $(process.name)</description>
     <mitre>
       <id>T1070</id>
     </mitre>
-    <group>defense_evasion,</group>
+    <group>defense_evasion,log_tampering,</group>
   </rule>
 
-  <!-- Outbound network connection from scripting/reverse-shell tools -->
+  <!-- Outbound network connection by shell or scripting interpreter -->
   <rule id="100530" level="8">
     <if_sid>100500</if_sid>
     <field name="event.category">^network$</field>
     <field name="event.name">^Connect$</field>
-    <field name="process.name" type="pcre2">(?i)^(nc|ncat|socat|python3?|perl|ruby|powershell|pwsh)(\.exe)?$</field>
-    <description>Fibratus: Outbound network connection initiated by $(process.name) to $(params.path)</description>
+    <field name="process.name" type="pcre2">(?i)^(nc|ncat|netcat|socat|bash|sh|python3?|perl|ruby|powershell|pwsh)(\.exe)?$</field>
+    <description>Fibratus: Outbound network connection from shell/interpreter ($(process.name)) to $(params.path)</description>
     <mitre>
       <id>T1071</id>
     </mitre>
-    <group>network_activity,</group>
+    <group>network_activity,c2,</group>
   </rule>
 
-  <!-- Root execution of reconnaissance / shell binaries -->
+  <!-- Privilege escalation / discovery utility executed as root -->
   <rule id="100540" level="7">
     <if_sid>100501</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.uid">^0$</field>
     <field name="process.name" type="pcre2">^(whoami|id|uname|iptables|ufw)$</field>
-    <description>Fibratus: Privileged (uid=0) discovery/firewall command ($(process.name))</description>
+    <description>Fibratus: Root discovery or firewall utility executed ($(process.name)): $(process.cmdline)</description>
     <mitre>
       <id>T1082</id>
     </mitre>
     <group>discovery,privilege_escalation,</group>
   </rule>
 
-  <!-- Kernel module / driver load (Sysmon ID 6 parity) -->
+  <!-- Kernel module / driver load (Linux LoadDriver, distinct from shared-library LoadModule) -->
   <rule id="100550" level="12">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.category">^image$</field>
-    <field name="event.name">^LoadModule$</field>
+    <field name="event.name">^LoadDriver$</field>
     <description>Fibratus: Kernel module / driver loaded by $(process.name) ($(process.cmdline))</description>
     <mitre>
       <id>T1547.006</id>
@@ -107,9 +116,10 @@
     <group>persistence,rootkit,driver_load,</group>
   </rule>
 
-  <!-- Linux persistence paths (systemd, cron, ld.so.preload, pam.d - Sysmon Registry parity) -->
+  <!-- Linux persistence paths (systemd, cron, ld.so.preload, pam.d) -->
   <rule id="100551" level="10">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.category">^file$</field>
     <field name="params.path" type="pcre2">^(/etc/systemd/system|/etc/cron|/etc/ld\.so\.preload|/etc/pam\.d)</field>
     <description>Fibratus: Linux persistence configuration accessed ($(params.path)) by $(process.name)</description>
@@ -120,9 +130,10 @@
     <group>persistence,</group>
   </rule>
 
-  <!-- Ptrace process injection / debugging (Sysmon ID 8/10 parity) -->
+  <!-- Ptrace process injection / debugging -->
   <rule id="100552" level="12">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.category">^process$</field>
     <field name="event.name">^Ptrace$</field>
     <description>Fibratus: Process injection/debugging via ptrace by $(process.name) targeting PID $(params.target_pid)</description>
@@ -132,42 +143,44 @@
     <group>defense_evasion,privilege_escalation,process_injection,</group>
   </rule>
 
-  <!-- Anomalous shared library / image load from temp/user paths (Sysmon ID 7 parity) -->
+  <!-- Anomalous shared library / DLL load from temp paths (upstream LoadModule naming) -->
   <rule id="100553" level="10">
     <if_sid>100500</if_sid>
     <field name="event.category">^image$</field>
-    <field name="event.name">^LoadImage$</field>
+    <field name="event.name">^LoadModule$</field>
     <field name="params.path" type="pcre2">^(/tmp/|/dev/shm/|/var/tmp/)</field>
-    <description>Fibratus: Executable image loaded from temporary path ($(params.path)) by $(process.name)</description>
+    <description>Fibratus: Executable module loaded from temporary path ($(params.path)) by $(process.name)</description>
     <mitre>
       <id>T1055.001</id>
     </mitre>
     <group>defense_evasion,dll_hijacking,</group>
   </rule>
 
-  <!-- DNS query telemetry (Sysmon ID 22 parity) -->
+  <!-- DNS query telemetry (upstream QueryDns naming) -->
   <rule id="100554" level="3">
     <if_sid>100500</if_sid>
     <field name="event.category">^network$</field>
-    <field name="event.name">^DnsQuery$</field>
+    <field name="event.name">^QueryDns$</field>
     <description>Fibratus: DNS query initiated by $(process.name) to $(params.path)</description>
     <group>network_activity,dns,</group>
   </rule>
 
-  <!-- Fileless memory payload (memfd_create) -->
+  <!-- Fileless payload creation via memfd_create -->
   <rule id="100555" level="12">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.name">^MemfdCreate$</field>
-    <description>Fibratus: Fileless memfd_create ($(params.path)) by $(process.name)</description>
+    <description>Fibratus: Fileless memory-backed file created via memfd_create ($(params.path)) by $(process.name)</description>
     <mitre>
       <id>T1620</id>
     </mitre>
     <group>defense_evasion,fileless,</group>
   </rule>
 
-  <!-- Cross-process memory injection (process_vm_writev) -->
+  <!-- Cross-process memory injection via process_vm_writev -->
   <rule id="100556" level="12">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.name">^ProcessVmWrite$</field>
     <description>Fibratus: Cross-process memory write (process_vm_writev) by $(process.name) targeting PID $(params.target_pid)</description>
     <mitre>
@@ -176,9 +189,10 @@
     <group>defense_evasion,process_injection,</group>
   </rule>
 
-  <!-- Privilege escalation (setuid/setgid to 0 from non-root) -->
+  <!-- Privilege escalation via setuid/setgid/setresuid/setreuid/capset to root -->
   <rule id="100557" level="12">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.name">^PrivilegeEscalation$</field>
     <description>Fibratus: Privilege escalation attempt to root (uid/gid=0) by $(process.name)</description>
     <mitre>
@@ -188,9 +202,10 @@
     <group>privilege_escalation,</group>
   </rule>
 
-  <!-- eBPF program load (bpf() BPF_PROG_LOAD) -->
+  <!-- eBPF program load (potential eBPF rootkit) -->
   <rule id="100558" level="10">
     <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="event.name">^BpfProgLoad$</field>
     <description>Fibratus: eBPF program loaded via bpf() syscall by $(process.name) ($(process.cmdline))</description>
     <mitre>
@@ -199,54 +214,75 @@
     <group>persistence,rootkit,ebpf,</group>
   </rule>
 
-  <!-- Stateful Multi-Event Correlation Rules -->
-  <rule id="100570" level="14" timeframe="120">
+  <!-- Anonymous RWX memory allocation (mmap/mprotect PROT_WRITE|PROT_EXEC - VirtualAlloc parity) -->
+  <rule id="100559" level="12">
+    <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
+    <field name="event.name">^VirtualAlloc$</field>
+    <description>Fibratus: Anonymous RWX executable memory allocated by $(process.name) (prot=$(params.prot))</description>
+    <mitre>
+      <id>T1055</id>
+      <id>T1620</id>
+    </mitre>
+    <group>defense_evasion,shellcode,memory_allocation,</group>
+  </rule>
+
+  <!-- =================================================================== -->
+  <!-- Stateful Multi-Event Correlation Rules (100570 - 100573)            -->
+  <!-- =================================================================== -->
+
+  <rule id="100570" level="14" frequency="2" timeframe="120">
     <if_sid>100520</if_sid>
     <if_matched_sid>100511</if_matched_sid>
     <same_field>host.hostname</same_field>
-    <description>Fibratus Correlation: Web/Office shell (100511) followed by credential file access (100520) on $(host.hostname)</description>
+    <description>Fibratus Correlation: Web/Office shell spawn followed by sensitive credential file access ($(params.path)) on $(host.hostname)</description>
     <mitre>
       <id>T1059</id>
       <id>T1003</id>
     </mitre>
-    <group>attack,correlation,credential_access,</group>
+    <group>correlation,attack,credential_access,</group>
   </rule>
 
-  <rule id="100571" level="14" timeframe="120">
+  <rule id="100571" level="14" frequency="2" timeframe="120">
     <if_sid>100530</if_sid>
     <if_matched_sid>100511</if_matched_sid>
     <same_field>host.hostname</same_field>
-    <description>Fibratus Correlation: Web/Office shell (100511) followed by outbound C2 connection (100530) on $(host.hostname)</description>
+    <description>Fibratus Correlation: Web/Office shell spawn followed by outbound network connection ($(params.path)) on $(host.hostname)</description>
     <mitre>
       <id>T1059</id>
       <id>T1071</id>
     </mitre>
-    <group>attack,correlation,command_and_control,</group>
+    <group>correlation,attack,c2,</group>
   </rule>
 
-  <rule id="100572" level="15" timeframe="120">
+  <!-- Correlates on stable process.uuid (immune to PID reuse) -->
+  <rule id="100572" level="15" frequency="2" timeframe="120">
     <if_sid>100530</if_sid>
     <if_matched_sid>100555</if_matched_sid>
-    <same_field>event.pid</same_field>
-    <description>Fibratus Correlation: Fileless memfd_create (100555) followed by outbound connection (100530) from PID $(event.pid)</description>
+    <same_field>process.uuid</same_field>
+    <description>Fibratus Correlation: Fileless memfd_create followed by outbound connection from same process UUID ($(process.uuid))</description>
     <mitre>
       <id>T1620</id>
       <id>T1071</id>
     </mitre>
-    <group>attack,correlation,fileless,</group>
+    <group>correlation,attack,fileless,c2,</group>
   </rule>
 
-  <rule id="100573" level="14" timeframe="180">
+  <rule id="100573" level="14" frequency="2" timeframe="180">
     <if_sid>100551</if_sid>
     <if_matched_sid>100557</if_matched_sid>
     <same_field>host.hostname</same_field>
-    <description>Fibratus Correlation: Privilege escalation (100557) followed by persistence modification (100551) on $(host.hostname)</description>
+    <description>Fibratus Correlation: Privilege escalation followed by Linux persistence write ($(params.path)) on $(host.hostname)</description>
     <mitre>
       <id>T1068</id>
       <id>T1547</id>
     </mitre>
-    <group>attack,correlation,persistence,</group>
+    <group>correlation,attack,privilege_escalation,persistence,</group>
   </rule>
+
+  <!-- =================================================================== -->
+  <!-- Linux YARA, File Rename/Truncate & Binary Provenance (100580-100585) -->
+  <!-- =================================================================== -->
 
   <!-- Event-triggered Linux YARA detection (Active Response output) -->
   <rule id="100580" level="13">
@@ -261,48 +297,36 @@
     <group>fibratus,yara,malware,</group>
   </rule>
 
-  <!-- Native Windows Fibratus behavioral / YARA / callstack alerts (alerts.json) -->
-  <rule id="100560" level="3">
-    <decoded_as>json</decoded_as>
-    <field name="edr.engine">^fibratus-win-alert$</field>
-    <description>Fibratus Native Alert: $(title)</description>
-    <group>fibratus_native,</group>
-  </rule>
-
-  <rule id="100561" level="6">
-    <if_sid>100560</if_sid>
-    <field name="severity" type="pcre2">(?i)^(low|medium)$</field>
-    <description>Fibratus Native Alert ($(severity)): $(title)</description>
-    <group>fibratus_native,</group>
-  </rule>
-
-  <rule id="100562" level="10">
-    <if_sid>100560</if_sid>
-    <field name="severity" type="pcre2">(?i)^high$</field>
-    <description>Fibratus Native High-Severity Alert: $(title)</description>
-    <group>fibratus_native,attack,</group>
-  </rule>
-
-  <rule id="100563" level="13">
-    <if_sid>100560</if_sid>
-    <field name="severity" type="pcre2">(?i)^critical$</field>
-    <description>Fibratus Native Critical Alert: $(title)</description>
-    <group>fibratus_native,attack,critical,</group>
-  </rule>
-
-  <rule id="100564" level="12">
-    <if_sid>100560</if_sid>
-    <field name="tags" type="pcre2">(?i)yara</field>
-    <description>Fibratus Native YARA Memory/Binary Detection: $(title)</description>
+  <!-- Sensitive Linux file rename -->
+  <rule id="100581" level="10">
+    <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
+    <field name="event.name">^RenameFile$</field>
+    <description>Fibratus: Sensitive file renamed from $(params.old_path) to $(params.path) by $(process.name)</description>
     <mitre>
-      <id>T1055</id>
+      <id>T1036</id>
+      <id>T1070</id>
     </mitre>
-    <group>fibratus_native,yara,malware,</group>
+    <group>defense_evasion,file_rename,</group>
+  </rule>
+
+  <!-- Log truncation to 0 bytes (truncate / ftruncate) -->
+  <rule id="100582" level="12">
+    <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
+    <field name="event.name">^TruncateFile$</field>
+    <field name="params.length">^0$</field>
+    <description>Fibratus Tamper Alert: Log file $(params.path) truncated to 0 bytes by $(process.name)</description>
+    <mitre>
+      <id>T1070.002</id>
+    </mitre>
+    <group>defense_evasion,tamper,log_tampering,</group>
   </rule>
 
   <!-- Linux binary provenance: unmanaged/unverified executable in user or temp path -->
   <rule id="100585" level="8">
     <if_sid>100501</if_sid>
+    <field name="host.os">^linux$</field>
     <field name="process.package_verified">^false$</field>
     <field name="process.exe" type="pcre2">^(/tmp/|/dev/shm/|/var/tmp/|/home/)</field>
     <description>Fibratus: Unmanaged binary executed from $(process.exe) without OS package provenance ($(process.cmdline))</description>
@@ -312,11 +336,89 @@
     <group>execution,unverified_binary,</group>
   </rule>
 
-  <!-- Sensor Tamper Detection (Level 12+): log truncation/deletion, service stop/kill -->
+  <!-- =================================================================== -->
+  <!-- Windows Fibratus v3.1.1 Event Log Alerts Parent & Rules (100560-67) -->
+  <!-- =================================================================== -->
+
+  <!-- Separate Windows parent: Event Log Application channel, Provider 'Fibratus' -->
+  <rule id="100560" level="3">
+    <decoded_as>json</decoded_as>
+    <field name="win.system.providerName">^Fibratus$</field>
+    <description>Fibratus Windows Native Alert on $(win.system.computer)</description>
+    <group>fibratus_native,windows,</group>
+  </rule>
+
+  <rule id="100561" level="6">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)"severity"\s*:\s*"(low|medium)"</field>
+    <description>Fibratus Windows Native Alert (low/medium) on $(win.system.computer)</description>
+    <group>fibratus_native,windows,</group>
+  </rule>
+
+  <rule id="100562" level="10">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)"severity"\s*:\s*"high"</field>
+    <description>Fibratus Windows Native High-Severity Alert on $(win.system.computer)</description>
+    <group>fibratus_native,windows,attack,</group>
+  </rule>
+
+  <rule id="100563" level="13">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)"severity"\s*:\s*"critical"</field>
+    <description>Fibratus Windows Native Critical Alert on $(win.system.computer)</description>
+    <group>fibratus_native,windows,attack,critical,</group>
+  </rule>
+
+  <!-- YARA match in upstream Fibratus Windows Event Log JSON (no tags field upstream) -->
+  <rule id="100564" level="12">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">(?i)"(title|description)"\s*:\s*"[^"]*yara</field>
+    <description>Fibratus Windows Native YARA Detection on $(win.system.computer)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+    <group>fibratus_native,windows,yara,malware,</group>
+  </rule>
+
+  <!-- MITRE technique mapping from upstream alert labels.technique.id -->
+  <rule id="100565" level="12">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">"technique\.id"\s*:\s*"T1003"</field>
+    <description>Fibratus Windows Native Alert (Credential Dumping T1003) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1003</id>
+    </mitre>
+    <group>fibratus_native,windows,credential_access,</group>
+  </rule>
+
+  <rule id="100566" level="12">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">"technique\.id"\s*:\s*"T1055"</field>
+    <description>Fibratus Windows Native Alert (Process Injection T1055) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1055</id>
+    </mitre>
+    <group>fibratus_native,windows,process_injection,</group>
+  </rule>
+
+  <rule id="100567" level="12">
+    <if_sid>100560</if_sid>
+    <field name="win.system.message" type="pcre2">"technique\.id"\s*:\s*"T1059"</field>
+    <description>Fibratus Windows Native Alert (Command &amp; Scripting T1059) on $(win.system.computer)</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>fibratus_native,windows,execution,</group>
+  </rule>
+
+  <!-- =================================================================== -->
+  <!-- Sensor Tamper & Health Detection (Level 10-13, IDs 100590-100595)   -->
+  <!-- =================================================================== -->
+
   <rule id="100590" level="12">
     <if_sid>100500</if_sid>
     <field name="event.name" type="pcre2">^(DeleteFile|CreateFile|OpenFile|RenameFile)$</field>
-    <field name="params.path" type="pcre2">(?i)(/var/log/fibratus/events\.json|C:\\ProgramData\\Fibratus\\Logs\\events\.json)</field>
+    <field name="params.path" type="pcre2">(?i)(/var/log/fibratus/events\.json)</field>
     <description>Fibratus Tamper Alert: Telemetry log $(params.path) modified/deleted by $(process.name) (PID $(event.pid))</description>
     <mitre>
       <id>T1070.002</id>
@@ -346,16 +448,41 @@
     <group>defense_evasion,tamper,service_stop,</group>
   </rule>
 
+  <!-- Windows SCM Event ID 7036 uses service display names -->
   <rule id="100593" level="12">
     <decoded_as>json</decoded_as>
     <field name="win.system.eventID">^7036$</field>
-    <field name="win.eventdata.param1" type="pcre2">(?i)^(Fibratus|Wazuh|WazuhSvc|WinDefend)$</field>
+    <field name="win.eventdata.param1" type="pcre2">(?i)^(Fibratus|Wazuh|Wazuh Agent|WazuhSvc|Microsoft Defender Antivirus Service|Windows Defender Antivirus Service|WinDefend)$</field>
     <field name="win.eventdata.param2" type="pcre2">(?i)^stopped$</field>
     <description>Fibratus Tamper Alert: Windows security service $(win.eventdata.param1) entered stopped state</description>
     <mitre>
       <id>T1562.001</id>
     </mitre>
     <group>defense_evasion,tamper,service_stop,</group>
+  </rule>
+
+  <!-- Direct kill/tgkill syscall targeting a protected Linux security sensor PID -->
+  <rule id="100594" level="13">
+    <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
+    <field name="event.name">^SensorKillAttempt$</field>
+    <description>Fibratus Tamper Alert: Signal $(params.signal) sent to protected sensor PID $(params.target_pid) by $(process.name) (PID $(event.pid))</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+    <group>defense_evasion,tamper,</group>
+  </rule>
+
+  <!-- eBPF RingBuf dropped-event telemetry alert -->
+  <rule id="100595" level="10">
+    <if_sid>100500</if_sid>
+    <field name="host.os">^linux$</field>
+    <field name="event.name">^DroppedEvents$</field>
+    <description>Fibratus Health Alert: eBPF ring buffer dropped $(params.dropped_count) kernel events on $(host.hostname)</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+    <group>sensor_health,tamper,</group>
   </rule>
 
 </group>

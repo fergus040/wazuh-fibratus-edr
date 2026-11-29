@@ -21,5 +21,5 @@
 <active-response>
   <command>fibratus-yara-scan</command>
   <location>local</location>
-  <rules_id>100553,100555,100556</rules_id>
+  <rules_id>100553,100555,100556,100559</rules_id>
 </active-response>

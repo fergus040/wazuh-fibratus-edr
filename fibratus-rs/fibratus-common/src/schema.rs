@@ -69,6 +69,12 @@ pub struct ProcessContext {
     /// Owning OS package name when `package_verified` is `Some(true)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub package_name: Option<String>,
+    /// Stable process instance identifier (`<boot_id>:<pid>:<start_time>`) immune to PID reuse.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uuid: Option<String>,
+    /// Ordered list of ancestor process names (immediate parent first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ancestors: Vec<String>,
 }
 
 /// Top-level NDJSON envelope written to `/var/log/fibratus/events.json`.

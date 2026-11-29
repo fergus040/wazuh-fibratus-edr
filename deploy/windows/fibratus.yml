@@ -1,55 +1,31 @@
-# Fibratus Windows configuration for Wazuh side-by-side integration.
-# 1. Runs Fibratus's full native YAML ruleset (including YARA & callstack rules)
-#    and writes structured JSON alerts to C:\ProgramData\Fibratus\Logs\alerts.json.
-# 2. Continues writing unified high-signal telemetry to events.json for cross-platform hunting.
+# Fibratus v3.1.1 Windows configuration for Wazuh side-by-side integration.
+# Installed to: C:\Program Files\Fibratus\Config\fibratus.yml
+#
+# Architecture:
+# - Evaluates Fibratus's full native YAML ruleset (137+ behavioral/callstack/sequence rules)
+#   plus local containment rules in C:\Program Files\Fibratus\Rules\*.yml.
+# - Emits structured JSON alerts to the Windows Application Event Log (Provider: Fibratus),
+#   which the Wazuh Agent ingests via <log_format>eventchannel</log_format>.
 
-kstream:
-  enable-handle-kparams: true
-  enable-net-kparams: true
-  enable-file-kparams: true
-  enable-registry-kparams: true
-  enable-image-kparams: true
-  enable-thread-kparams: false
+eventsource:
+  enable-thread: true
+  enable-registry: true
+  enable-net: true
+  enable-fileio: true
+  enable-vamap: true
+  enable-module: true
+  enable-handle: false
+  enable-mem: true
+  enable-audit-api: true
+  enable-dns: true
+  enable-threadpool: true
   stack-enrichment: true
-
-yara:
-  enabled: true
-  skip-all-files: false
-  rule-paths:
-    - C:\Program Files\Fibratus\Rules\yara
-
-alertsenders:
-  file:
-    enabled: true
-    path: C:\ProgramData\Fibratus\Logs\alerts.json
-    format: json
-    max-size: 50
-    max-backups: 5
-
-output:
-  format: json
-  json:
-    path: C:\ProgramData\Fibratus\Logs\events.json
-    max-size: 50
-    max-backups: 5
-    compress: false
-
-filters:
-  rules:
-    macros: {}
-    # Load full built-in Fibratus Windows behavioral/YARA/callstack ruleset
-    # plus our local sub-millisecond containment rules.
-    from-paths:
-      - C:\Program Files\Fibratus\Rules\*.yml
-      - C:\Program Files\Fibratus\Rules\fibratus-containment.yml
-    # Keep: CreateProcess, TerminateProcess, CreateFile, DeleteFile, RenameFile,
-    #       Connect, Accept, DnsQuery, LoadImage, RegSetValue, RegCreateKey, RegDelete*
-    # Drop: High-volume read/query/per-packet chatter that does not trigger EDR rules.
-    excluded-events:
+  blacklist:
+    events:
+      - CloseFile
+      - RegCloseKey
       - ReadFile
       - WriteFile
-      - CloseFile
-      - SetFileInformation
       - RegOpenKey
       - RegQueryKey
       - RegQueryValue
@@ -57,12 +33,50 @@ filters:
       - RegEnumValue
       - Send
       - Recv
-    # Drop self-noise and high-volume OS/AV background scanners (Defender alerts
-    # are ingested separately via Microsoft-Windows-Windows Defender/Operational).
-    excluded-procs:
+    images:
       - wazuh-agent.exe
       - ossec-agent.exe
       - fibratus.exe
       - MsMpEng.exe
       - SearchIndexer.exe
       - SearchProtocolHost.exe
+
+evasion:
+  enabled: true
+
+filters:
+  match-all: true
+  rules:
+    enabled: true
+    from-paths:
+      - C:\Program Files\Fibratus\Rules\*.yml
+  macros:
+    from-paths:
+      - C:\Program Files\Fibratus\Rules\Macros\*.yml
+
+alertsenders:
+  eventlog:
+    enabled: true
+    verbose: true
+    format: json
+
+output:
+  console:
+    enabled: false
+  eventlog:
+    enabled: false
+
+yara:
+  enabled: false
+  # To enable inline YARA memory/file scanning, place .yar files in the directory below
+  # and set enabled: true.
+  # rule:
+  #   paths:
+  #     - path: C:\Program Files\Fibratus\Rules\yara
+  #       namespace: default
+  # fastscan: true
+  # scan-timeout: 20s
+  # skip-files: false
+  # skip-allocs: false
+  # skip-mmaps: false
+  # skip-registry: false

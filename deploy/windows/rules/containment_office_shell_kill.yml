@@ -1,0 +1,22 @@
+name: Containment - Kill command shell spawned by Office applications
+id: 9f4d7b2a-8c3e-4e11-9a5f-2b6e8d4c1a01
+version: 1.0.0
+enabled: true
+description: |
+  Terminates cmd, PowerShell, mshta, or Windows Script Host spawned by
+  Microsoft Office applications (Word, Excel, PowerPoint, Outlook).
+labels:
+  tactic.id: TA0002
+  tactic.name: Execution
+  technique.id: T1059
+  technique.name: Command and Scripting Interpreter
+condition: >
+  spawn_process and
+  ps.parent.name iin ('WINWORD.EXE', 'EXCEL.EXE', 'POWERPNT.EXE', 'OUTLOOK.EXE') and
+  ps.name iin ('cmd.exe', 'powershell.exe', 'pwsh.exe', 'mshta.exe', 'wscript.exe', 'cscript.exe')
+action:
+  - name: kill
+output: >
+  Office application %ps.parent.name spawned shell %ps.name (%ps.cmdline)
+severity: critical
+min-engine-version: 3.0.0

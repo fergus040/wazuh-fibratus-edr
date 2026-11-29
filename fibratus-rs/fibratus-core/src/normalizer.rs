@@ -12,17 +12,24 @@ use fibratus_common::{RawEventKind, RawKernelEvent};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-/// Processes excluded by default to prevent telemetry feedback loops.
-const EXCLUDED_COMMS: &[&str] = &[
-    "fibratus-rs",
-    "wazuh-agentd",
-    "wazuh-logcollec",
-    "ossec-agentd",
+/// Processes excluded by verified executable path (not spoofable `comm`).
+const EXCLUDED_EXES: &[&str] = &[
+    "/usr/local/bin/fibratus-rs",
+    "/var/ossec/bin/wazuh-agentd",
+    "/var/ossec/bin/wazuh-logcollector",
+    "/var/ossec/bin/ossec-agentd",
 ];
 
-/// Returns `true` if the kernel `comm` name should be filtered out to avoid self-noise.
-pub fn should_exclude_comm(comm: &str) -> bool {
-    EXCLUDED_COMMS.iter().any(|&excluded| excluded == comm)
+/// Returns `true` if `pid` is our own process or `exe` matches a trusted sensor binary path.
+/// Never relies on user-controllable `comm` (`prctl(PR_SET_NAME)`), preventing evasion.
+pub fn should_exclude_process(pid: u32, own_pid: u32, exe: Option<&str>) -> bool {
+    if pid == own_pid {
+        return true;
+    }
+    if let Some(path) = exe {
+        return EXCLUDED_EXES.iter().any(|&excluded| excluded == path);
+    }
+    false
 }
 
 /// Linux `openat` write/create/truncate flags (`O_WRONLY | O_RDWR | O_CREAT | O_TRUNC`).
@@ -37,9 +44,32 @@ pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {
         | Some(RawEventKind::Ptrace)
         | Some(RawEventKind::ModuleLoad)
         | Some(RawEventKind::MemfdCreate)
-        | Some(RawEventKind::ProcessVmWrite) => true,
+        | Some(RawEventKind::ProcessVmWrite)
+        | Some(RawEventKind::VirtualAlloc)
+        | Some(RawEventKind::SensorKill)
+        | Some(RawEventKind::DroppedEvents) => true,
         Some(RawEventKind::PrivilegeChange) => raw.arg0 == 0 && raw.uid != 0,
         Some(RawEventKind::BpfSyscall) => raw.arg0 == 5, // BPF_PROG_LOAD
+        Some(RawEventKind::FileRename) => {
+            let new_path = cstr_bytes_to_string(&raw.path);
+            let old_path = cstr_bytes_to_string(&raw.cmdline);
+            let sensitive = |p: &str| {
+                p.starts_with("/etc/")
+                    || p.starts_with("/var/log/")
+                    || p.starts_with("/var/ossec/")
+                    || p.starts_with("/root/.ssh")
+                    || p.starts_with("/tmp/")
+                    || p.starts_with("/dev/shm/")
+                    || p.starts_with("/usr/local/bin/")
+                    || p.starts_with("/usr/bin/")
+            };
+            sensitive(&new_path) || sensitive(&old_path)
+        }
+        Some(RawEventKind::FileTruncate) => {
+            let path = cstr_bytes_to_string(&raw.path);
+            raw.arg0 == 0
+                && (path.starts_with("/var/log/") || path.starts_with("/var/ossec/logs/"))
+        }
         Some(RawEventKind::NetConnect) => {
             let family = ((raw.arg0 as u64) >> 48) as u16;
             family == 2 || family == 10
@@ -87,7 +117,9 @@ pub fn cstr_bytes_to_string(bytes: &[u8]) -> String {
     String::from_utf8_lossy(&bytes[..end]).into_owned()
 }
 
-/// Maps [`RawEventKind`] to `(EventCategory, canonical_event_name)`.
+/// Maps [`RawEventKind`] to `(EventCategory, canonical_event_name)` aligned with
+/// upstream Fibratus v3.1.1 event names (`LoadModule` for libraries, `QueryDns` for DNS,
+/// `VirtualAlloc` for RWX allocations, `LoadDriver` for kernel modules).
 pub fn map_kind(kind: u32) -> (EventCategory, &'static str) {
     match RawEventKind::from_u32(kind) {
         Some(RawEventKind::ProcessExec) => (EventCategory::Process, "CreateProcess"),
@@ -97,13 +129,18 @@ pub fn map_kind(kind: u32) -> (EventCategory, &'static str) {
         Some(RawEventKind::FileDelete) => (EventCategory::File, "DeleteFile"),
         Some(RawEventKind::NetConnect) => (EventCategory::Network, "Connect"),
         Some(RawEventKind::Ptrace) => (EventCategory::Process, "Ptrace"),
-        Some(RawEventKind::ModuleLoad) => (EventCategory::Image, "LoadModule"),
-        Some(RawEventKind::ImageLoad) => (EventCategory::Image, "LoadImage"),
-        Some(RawEventKind::DnsQuery) => (EventCategory::Network, "DnsQuery"),
+        Some(RawEventKind::ModuleLoad) => (EventCategory::Image, "LoadDriver"),
+        Some(RawEventKind::ImageLoad) => (EventCategory::Image, "LoadModule"),
+        Some(RawEventKind::DnsQuery) => (EventCategory::Network, "QueryDns"),
         Some(RawEventKind::MemfdCreate) => (EventCategory::File, "MemfdCreate"),
         Some(RawEventKind::ProcessVmWrite) => (EventCategory::Process, "ProcessVmWrite"),
         Some(RawEventKind::PrivilegeChange) => (EventCategory::Process, "PrivilegeEscalation"),
         Some(RawEventKind::BpfSyscall) => (EventCategory::Image, "BpfProgLoad"),
+        Some(RawEventKind::VirtualAlloc) => (EventCategory::Process, "VirtualAlloc"),
+        Some(RawEventKind::FileRename) => (EventCategory::File, "RenameFile"),
+        Some(RawEventKind::FileTruncate) => (EventCategory::File, "TruncateFile"),
+        Some(RawEventKind::SensorKill) => (EventCategory::Process, "SensorKillAttempt"),
+        Some(RawEventKind::DroppedEvents) => (EventCategory::Process, "DroppedEvents"),
         None => (EventCategory::Process, "UnknownEvent"),
     }
 }
@@ -191,6 +228,20 @@ pub fn normalize_event(
         params.insert("target_id".to_string(), serde_json::json!(raw.arg0));
     } else if raw.kind == RawEventKind::BpfSyscall as u32 {
         params.insert("bpf_cmd".to_string(), serde_json::json!(raw.arg0));
+    } else if raw.kind == RawEventKind::VirtualAlloc as u32 {
+        params.insert("prot".to_string(), serde_json::json!(raw.arg0));
+    } else if raw.kind == RawEventKind::FileRename as u32 {
+        let old_path = cstr_bytes_to_string(&raw.cmdline);
+        if !old_path.is_empty() {
+            params.insert("old_path".to_string(), serde_json::Value::String(old_path));
+        }
+    } else if raw.kind == RawEventKind::FileTruncate as u32 {
+        params.insert("length".to_string(), serde_json::json!(raw.arg0));
+    } else if raw.kind == RawEventKind::SensorKill as u32 {
+        params.insert("target_pid".to_string(), serde_json::json!(raw.ppid));
+        params.insert("signal".to_string(), serde_json::json!(raw.arg0));
+    } else if raw.kind == RawEventKind::DroppedEvents as u32 {
+        params.insert("dropped_count".to_string(), serde_json::json!(raw.arg0));
     }
 
     // Prefer eBPF-captured filename/argv to eliminate /proc race conditions on short-lived processes.
@@ -234,6 +285,8 @@ pub fn normalize_event(
             sha256: snap.sha256.clone(),
             package_verified: snap.package_verified,
             package_name: snap.package_name.clone(),
+            uuid: snap.uuid.clone(),
+            ancestors: snap.ancestors.clone(),
         },
         params,
     }

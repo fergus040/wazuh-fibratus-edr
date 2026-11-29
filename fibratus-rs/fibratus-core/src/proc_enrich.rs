@@ -28,6 +28,152 @@ pub struct ProcSnapshot {
     pub sha256: Option<String>,
     pub package_verified: Option<bool>,
     pub package_name: Option<String>,
+    /// Stable process instance UUID (`<boot_id>:<pid>:<start_time>`) immune to PID reuse.
+    pub uuid: Option<String>,
+    /// Ordered list of ancestor process names (immediate parent first).
+    pub ancestors: Vec<String>,
+}
+
+/// Cached process-tree node for stable `process.uuid` and ancestor chain lookup.
+#[derive(Debug, Clone)]
+struct CachedProc {
+    uuid: String,
+    name: String,
+    ppid: u32,
+}
+
+/// Bounded in-memory process-tree cache keyed by PID.
+/// Fed by `ProcessExec` / `ProcessExit` events to provide stable `process.uuid`
+/// and multi-hop `process.ancestors` without re-walking `/proc` on every syscall.
+pub struct ProcessCache {
+    boot_id: String,
+    max_entries: usize,
+    procs: HashMap<u32, CachedProc>,
+}
+
+impl ProcessCache {
+    pub fn new(max_entries: usize) -> Self {
+        let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "unknown-boot".to_string());
+        Self::with_boot_id(boot_id, max_entries)
+    }
+
+    pub fn with_boot_id(boot_id: String, max_entries: usize) -> Self {
+        Self {
+            boot_id,
+            max_entries,
+            procs: HashMap::new(),
+        }
+    }
+
+    /// Computes `<boot_id>:<pid>:<start_time>` (using `start_time` from `/proc/<pid>/stat`
+    /// or `fallback_ktime_ns` if `/proc/<pid>/stat` is unavailable).
+    pub fn make_uuid(&self, proc_root: &Path, pid: u32, fallback_ktime_ns: u64) -> String {
+        let start = read_proc_start_time(proc_root, pid).unwrap_or(fallback_ktime_ns);
+        format!("{}:{}:{}", self.boot_id, pid, start)
+    }
+
+    /// Inserts or updates `snap.pid`, populates `snap.uuid` and `snap.ancestors`.
+    pub fn enrich_snapshot(&mut self, proc_root: &Path, snap: &mut ProcSnapshot, fallback_ktime_ns: u64) {
+        if snap.pid == 0 {
+            return;
+        }
+        let uuid = if let Some(existing) = self.procs.get(&snap.pid) {
+            if snap.name.is_empty() || existing.name == snap.name {
+                existing.uuid.clone()
+            } else {
+                self.make_uuid(proc_root, snap.pid, fallback_ktime_ns)
+            }
+        } else {
+            self.make_uuid(proc_root, snap.pid, fallback_ktime_ns)
+        };
+
+        if self.procs.len() >= self.max_entries {
+            self.procs.clear();
+        }
+        if !snap.name.is_empty() {
+            self.procs.insert(
+                snap.pid,
+                CachedProc {
+                    uuid: uuid.clone(),
+                    name: snap.name.clone(),
+                    ppid: snap.ppid,
+                },
+            );
+        }
+
+        // Walk up to 8 ancestors using the in-memory tree cache.
+        let mut ancestors = Vec::new();
+        let mut cur_ppid = snap.ppid;
+        for _ in 0..8 {
+            if cur_ppid == 0 {
+                break;
+            }
+            if let Some(parent) = self.procs.get(&cur_ppid) {
+                ancestors.push(parent.name.clone());
+                if parent.ppid == cur_ppid {
+                    break;
+                }
+                cur_ppid = parent.ppid;
+            } else {
+                if ancestors.is_empty() {
+                    if let Some(pname) = &snap.parent_name {
+                        ancestors.push(pname.clone());
+                    }
+                }
+                break;
+            }
+        }
+        snap.uuid = Some(uuid);
+        snap.ancestors = ancestors;
+    }
+
+    /// Removes a terminated PID from the process-tree cache.
+    pub fn remove(&mut self, pid: u32) {
+        self.procs.remove(&pid);
+    }
+}
+
+/// Parses field 22 (`starttime` in clock ticks since boot) from `/proc/<pid>/stat`.
+pub fn read_proc_start_time(proc_root: &Path, pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(proc_root.join(pid.to_string()).join("stat")).ok()?;
+    let rparen = stat.rfind(')')?;
+    let after = stat.get(rparen + 2..)?;
+    // Field 3 (state) is index 0 after ") "; field 22 (starttime) is index 19.
+    after.split_whitespace().nth(19)?.parse::<u64>().ok()
+}
+
+/// Discovers PIDs of trusted security sensors by verified `/proc/<pid>/exe` path
+/// (never spoofable `comm`) for kernel-side self-exclusion and tamper protection.
+pub fn discover_sensor_pids(proc_root: &Path) -> (Vec<u32>, Vec<u32>) {
+    let mut excluded = vec![std::process::id()];
+    let mut protected = vec![std::process::id()];
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return (excluded, protected);
+    };
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if let Some(exe) = read_link_string(&entry.path().join("exe")) {
+            let is_wazuh = exe == "/var/ossec/bin/wazuh-agentd"
+                || exe == "/var/ossec/bin/wazuh-logcollector"
+                || exe == "/var/ossec/bin/ossec-agentd";
+            let is_clam = exe == "/usr/sbin/clamd" || exe == "/usr/bin/clamd";
+            if is_wazuh {
+                if !excluded.contains(&pid) {
+                    excluded.push(pid);
+                }
+                if !protected.contains(&pid) {
+                    protected.push(pid);
+                }
+            } else if is_clam && !protected.contains(&pid) {
+                protected.push(pid);
+            }
+        }
+    }
+    (excluded, protected)
 }
 
 /// Bounded cache of binary SHA-256 digests and OS package provenance keyed by

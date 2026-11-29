@@ -98,39 +98,41 @@ if (-not (Test-Path $FibratusBin)) {
     Write-Host "  Fibratus already installed."
 }
 
-Write-Host "[3/5] Configuring Fibratus JSON output and Windows Defender eventchannel..." -ForegroundColor Cyan
-$FibratusLogDir = "C:\ProgramData\Fibratus\Logs"
-New-Item -ItemType Directory -Force -Path $FibratusLogDir | Out-Null
-$EventsJson = Join-Path $FibratusLogDir "events.json"
-$AlertsJson = Join-Path $FibratusLogDir "alerts.json"
-if (-not (Test-Path $EventsJson)) {
-    New-Item -ItemType File -Force -Path $EventsJson | Out-Null
-}
-if (-not (Test-Path $AlertsJson)) {
-    New-Item -ItemType File -Force -Path $AlertsJson | Out-Null
-}
-
+Write-Host "[3/5] Configuring Fibratus v3.1.1 (Config\fibratus.yml + Event Log) and Defender..." -ForegroundColor Cyan
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Copy-Item -Path (Join-Path $ScriptDir "fibratus.yml") -Destination "C:\Program Files\Fibratus\fibratus.yml" -Force
+$FibratusConfigDir = "C:\Program Files\Fibratus\Config"
+New-Item -ItemType Directory -Force -Path $FibratusConfigDir | Out-Null
+Copy-Item -Path (Join-Path $ScriptDir "fibratus.yml") -Destination (Join-Path $FibratusConfigDir "fibratus.yml") -Force
+
 $FibratusRulesDir = "C:\Program Files\Fibratus\Rules"
 New-Item -ItemType Directory -Force -Path $FibratusRulesDir | Out-Null
-if (Test-Path (Join-Path $ScriptDir "fibratus-containment.yml")) {
-    Copy-Item -Path (Join-Path $ScriptDir "fibratus-containment.yml") -Destination (Join-Path $FibratusRulesDir "fibratus-containment.yml") -Force
+# Remove legacy multi-rule file if present (invalid in Fibratus v3.x)
+Remove-Item -Path (Join-Path $FibratusRulesDir "fibratus-containment.yml") -Force -ErrorAction SilentlyContinue
+
+$LocalRulesDir = Join-Path $ScriptDir "rules"
+$WhitelistIp = "127.0.0.1"
+if ($ManagerIP -match "^(\d{1,3}\.){3}\d{1,3}$") {
+    $WhitelistIp = $ManagerIP
+}
+if (Test-Path $LocalRulesDir) {
+    Get-ChildItem -Path $LocalRulesDir -Filter "*.yml" | ForEach-Object {
+        $RuleText = (Get-Content -Path $_.FullName -Raw) -replace "__WAZUH_MANAGER_IP__", $WhitelistIp
+        Set-Content -Path (Join-Path $FibratusRulesDir $_.Name) -Value $RuleText -Encoding UTF8
+    }
+}
+
+if (Test-Path $FibratusBin) {
+    Write-Host "  Validating Fibratus ruleset..." -ForegroundColor Gray
+    & $FibratusBin rules validate
 }
 
 $OssecChanged = $false
 $ConfContent = Get-Content -Path $OssecConf -Raw
-if ($ConfContent -notmatch [regex]::Escape($EventsJson)) {
+if ($ConfContent -notmatch "Provider\[@Name='Fibratus'\]") {
     $Snippet = Get-Content -Path (Join-Path $ScriptDir "ossec-fibratus-localfile.conf") -Raw
     $ConfContent = $ConfContent -replace "</ossec_config>", "`r`n$Snippet`r`n</ossec_config>"
     $OssecChanged = $true
-    Write-Host "  Added Fibratus localfile to ossec.conf"
-}
-if ($ConfContent -notmatch [regex]::Escape($AlertsJson)) {
-    $AlertSnippet = Get-Content -Path (Join-Path $ScriptDir "ossec-fibratus-alerts-localfile.conf") -Raw
-    $ConfContent = $ConfContent -replace "</ossec_config>", "`r`n$AlertSnippet`r`n</ossec_config>"
-    $OssecChanged = $true
-    Write-Host "  Added native Fibratus alerts localfile to ossec.conf"
+    Write-Host "  Added Fibratus Event Log eventchannel to ossec.conf"
 }
 if ($ConfContent -notmatch "Microsoft-Windows-Windows Defender/Operational") {
     $DefSnippet = Get-Content -Path (Join-Path $ScriptDir "ossec-defender-localfile.conf") -Raw

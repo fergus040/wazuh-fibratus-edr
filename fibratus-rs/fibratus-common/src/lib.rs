@@ -30,6 +30,11 @@ pub enum RawEventKind {
     ProcessVmWrite = 12,
     PrivilegeChange = 13,
     BpfSyscall = 14,
+    VirtualAlloc = 15,
+    FileRename = 16,
+    FileTruncate = 17,
+    SensorKill = 18,
+    DroppedEvents = 19,
 }
 
 impl RawEventKind {
@@ -50,6 +55,11 @@ impl RawEventKind {
             12 => Some(Self::ProcessVmWrite),
             13 => Some(Self::PrivilegeChange),
             14 => Some(Self::BpfSyscall),
+            15 => Some(Self::VirtualAlloc),
+            16 => Some(Self::FileRename),
+            17 => Some(Self::FileTruncate),
+            18 => Some(Self::SensorKill),
+            19 => Some(Self::DroppedEvents),
             _ => None,
         }
     }

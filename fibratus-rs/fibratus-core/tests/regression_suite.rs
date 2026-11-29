@@ -13,9 +13,9 @@ use fibratus_common::{RawEventKind, RawKernelEvent};
 use fibratus_core::config::FibratusConfig;
 use fibratus_core::normalizer::{
     format_packed_sockaddr, format_sockaddr_from_raw, is_high_signal_event, map_kind,
-    normalize_event, should_exclude_comm,
+    normalize_event, should_exclude_process,
 };
-use fibratus_core::proc_enrich::{read_proc_snapshot, HashCache};
+use fibratus_core::proc_enrich::{read_proc_snapshot, HashCache, ProcessCache};
 use fibratus_core::sink::RotatingJsonSink;
 use std::fs;
 use std::path::PathBuf;
@@ -166,9 +166,11 @@ fn regression_packed_sockaddr_ipv4_formatting() {
 
 #[test]
 fn regression_self_exclusion_and_ptrace_mapping() {
-    assert!(should_exclude_comm("fibratus-rs"));
-    assert!(should_exclude_comm("wazuh-agentd"));
-    assert!(!should_exclude_comm("curl"));
+    // Self-exclusion uses own PID or verified exe path, never spoofable comm
+    assert!(should_exclude_process(1234, 1234, Some("/tmp/anything")));
+    assert!(should_exclude_process(2000, 1234, Some("/var/ossec/bin/wazuh-agentd")));
+    assert!(!should_exclude_process(2001, 1234, Some("/tmp/fibratus-rs")));
+    assert!(!should_exclude_process(2002, 1234, None));
 
     assert_eq!(
         map_kind(RawEventKind::Ptrace as u32),
@@ -176,7 +178,7 @@ fn regression_self_exclusion_and_ptrace_mapping() {
     );
     assert_eq!(
         map_kind(RawEventKind::ModuleLoad as u32),
-        (EventCategory::Image, "LoadModule")
+        (EventCategory::Image, "LoadDriver")
     );
     assert_eq!(RawEventKind::from_u32(7), Some(RawEventKind::Ptrace));
     assert_eq!(RawEventKind::from_u32(8), Some(RawEventKind::ModuleLoad));
@@ -235,11 +237,11 @@ fn regression_sha256_hash_cache_and_persistence_filter() {
 fn regression_ipv6_imageload_dnsquery_and_yaml_config() {
     assert_eq!(
         map_kind(RawEventKind::ImageLoad as u32),
-        (EventCategory::Image, "LoadImage")
+        (EventCategory::Image, "LoadModule")
     );
     assert_eq!(
         map_kind(RawEventKind::DnsQuery as u32),
-        (EventCategory::Network, "DnsQuery")
+        (EventCategory::Network, "QueryDns")
     );
 
     // IPv6 [2001:db8::1]:443
@@ -378,6 +380,71 @@ fn regression_binary_provenance_and_tamper_filtering() {
     raw_open.path[..log_path.len()].copy_from_slice(log_path);
     raw_open.arg0 = 0x201; // O_WRONLY | O_TRUNC
     assert!(is_high_signal_event(&raw_open));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn regression_process_cache_uuid_and_parity_events() {
+    use fibratus_core::proc_enrich::ProcSnapshot;
+
+    let dir = temp_test_dir("proccache");
+    let mut cache = ProcessCache::with_boot_id("boot-test".to_string(), 64);
+
+    let mut s1 = ProcSnapshot {
+        pid: 1,
+        ppid: 0,
+        name: "systemd".to_string(),
+        ..Default::default()
+    };
+    cache.enrich_snapshot(&dir, &mut s1, 100);
+
+    let mut s2 = ProcSnapshot {
+        pid: 100,
+        ppid: 1,
+        name: "nginx".to_string(),
+        ..Default::default()
+    };
+    cache.enrich_snapshot(&dir, &mut s2, 200);
+
+    let mut s3 = ProcSnapshot {
+        pid: 200,
+        ppid: 100,
+        name: "bash".to_string(),
+        ..Default::default()
+    };
+    cache.enrich_snapshot(&dir, &mut s3, 300);
+
+    assert_eq!(s3.uuid.as_deref(), Some("boot-test:200:300"));
+    assert_eq!(s3.ancestors, vec!["nginx".to_string(), "systemd".to_string()]);
+    cache.remove(200);
+
+    // Parity event kinds
+    assert_eq!(map_kind(RawEventKind::VirtualAlloc as u32), (EventCategory::Process, "VirtualAlloc"));
+    assert_eq!(map_kind(RawEventKind::FileRename as u32), (EventCategory::File, "RenameFile"));
+    assert_eq!(map_kind(RawEventKind::FileTruncate as u32), (EventCategory::File, "TruncateFile"));
+    assert_eq!(map_kind(RawEventKind::SensorKill as u32), (EventCategory::Process, "SensorKillAttempt"));
+    assert_eq!(map_kind(RawEventKind::DroppedEvents as u32), (EventCategory::Process, "DroppedEvents"));
+
+    let mut va = RawKernelEvent::zeroed(RawEventKind::VirtualAlloc);
+    va.arg0 = 7;
+    assert!(is_high_signal_event(&va));
+
+    let mut ren = RawKernelEvent::zeroed(RawEventKind::FileRename);
+    ren.path[..19].copy_from_slice(b"/usr/local/bin/evil");
+    ren.cmdline[..9].copy_from_slice(b"/tmp/evil");
+    assert!(is_high_signal_event(&ren));
+
+    let mut tr = RawKernelEvent::zeroed(RawEventKind::FileTruncate);
+    tr.path[..29].copy_from_slice(b"/var/log/fibratus/events.json");
+    tr.arg0 = 0;
+    assert!(is_high_signal_event(&tr));
+
+    let sk = RawKernelEvent::zeroed(RawEventKind::SensorKill);
+    assert!(is_high_signal_event(&sk));
+
+    let de = RawKernelEvent::zeroed(RawEventKind::DroppedEvents);
+    assert!(is_high_signal_event(&de));
 
     let _ = fs::remove_dir_all(&dir);
 }
