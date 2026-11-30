@@ -446,6 +446,18 @@ fn regression_process_cache_uuid_and_parity_events() {
     let de = RawKernelEvent::zeroed(RawEventKind::DroppedEvents);
     assert!(is_high_signal_event(&de));
 
+    // Benign Mozilla IPC memfd_create filtered ONLY for verified Firefox binary path
+    let mut ff_memfd = RawKernelEvent::zeroed(RawEventKind::MemfdCreate);
+    ff_memfd.path[..11].copy_from_slice(b"mozilla-ipc");
+    assert!(fibratus_core::normalizer::is_benign_ipc_memfd(
+        &ff_memfd,
+        Some("/usr/lib/firefox/firefox-bin")
+    ));
+    assert!(!fibratus_core::normalizer::is_benign_ipc_memfd(
+        &ff_memfd,
+        Some("/tmp/evil")
+    ));
+
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -3,7 +3,9 @@
 //! Compiled only when `--features ebpf` is enabled so that unit/regression tests
 //! can run cleanly in unprivileged environments without `CAP_BPF`.
 
-use crate::normalizer::{is_high_signal_event, normalize_event, should_exclude_process};
+use crate::normalizer::{
+    is_benign_ipc_memfd, is_high_signal_event, normalize_event, should_exclude_process,
+};
 use crate::proc_enrich::{
     discover_sensor_pids, read_proc_snapshot_with_hash, HashCache, ProcSnapshot, ProcessCache,
 };
@@ -230,6 +232,9 @@ pub async fn run_ebpf_loop(
                     };
                     let mut snap = read_proc_snapshot_with_hash(Path::new("/proc"), raw.pid, cache_opt);
                     if should_exclude_process(raw.pid, own_pid, snap.exe.as_deref()) {
+                        continue;
+                    }
+                    if high_signal && is_benign_ipc_memfd(&raw, snap.exe.as_deref()) {
                         continue;
                     }
                     proc_cache.enrich_snapshot(Path::new("/proc"), &mut snap, raw.ktime_ns);

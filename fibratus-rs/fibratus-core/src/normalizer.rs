@@ -35,6 +35,25 @@ pub fn should_exclude_process(pid: u32, own_pid: u32, exe: Option<&str>) -> bool
 /// Linux `openat` write/create/truncate flags (`O_WRONLY | O_RDWR | O_CREAT | O_TRUNC`).
 const OPEN_WRITE_MASK: i64 = 0x1 | 0x2 | 0x40 | 0x200;
 
+/// Returns `true` if `raw` is a known-benign desktop/browser IPC `memfd_create`
+/// (e.g. Firefox `mozilla-ipc`) from a verified system binary path.
+/// Requires BOTH the benign memfd name AND the expected `exe` prefix so malware
+/// in `/tmp` cannot evade `MemfdCreate` detection by naming its memfd `mozilla-ipc`.
+pub fn is_benign_ipc_memfd(raw: &RawKernelEvent, exe: Option<&str>) -> bool {
+    if raw.kind != RawEventKind::MemfdCreate as u32 {
+        return false;
+    }
+    let Some(exe_path) = exe else {
+        return false;
+    };
+    let name = cstr_bytes_to_string(&raw.path);
+    (name == "mozilla-ipc"
+        && (exe_path.starts_with("/usr/lib/firefox/")
+            || exe_path.starts_with("/usr/lib/thunderbird/")))
+        || (name == "xwayland-shared" && exe_path == "/usr/bin/Xwayland")
+        || (name == "pulseaudio" && exe_path == "/usr/bin/pulseaudio")
+}
+
 /// High-signal EDR filter to avoid saturating Wazuh's agent queue with noisy
 /// read-only `/proc`/`/sys`/`.so` opens, local `AF_UNIX` IPC, and `fork`/`exit` churn.
 pub fn is_high_signal_event(raw: &RawKernelEvent) -> bool {

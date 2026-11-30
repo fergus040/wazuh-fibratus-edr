@@ -177,6 +177,14 @@
     <group>defense_evasion,fileless,</group>
   </rule>
 
+  <!-- Suppress benign Mozilla/desktop IPC memfd_create from verified system binary paths -->
+  <rule id="100549" level="0">
+    <if_sid>100555</if_sid>
+    <field name="params.path" type="pcre2">^(mozilla-ipc|xwayland-shared|pulseaudio)$</field>
+    <field name="process.exe" type="pcre2">^(/usr/lib/firefox/|/usr/lib/thunderbird/|/usr/bin/Xwayland$|/usr/bin/pulseaudio$)</field>
+    <description>Fibratus: Benign desktop/browser IPC memfd_create suppressed ($(process.exe))</description>
+  </rule>
+
   <!-- Cross-process memory injection via process_vm_writev -->
   <rule id="100556" level="12">
     <if_sid>100500</if_sid>
